@@ -3,14 +3,17 @@
 A cozy browser-based 3D virtual park built with **Three.js + TypeScript + Vite**, featuring custom 3D models of your own Pokémon plushies generated via headless **Blender Python (`bpy`) scripts**.
 
 ## Features
-- **Miniature Cozy Park Diorama**: Rolling grass island, animated Lilypad Pond, Picnic Meadow with gingham blanket & berry basket, Shady Grove with berry trees, swaying grass/flowers, and pastel sky dome.
-- **Custom Blender Plush Pipeline**: Automated headless Blender 3.6 scripts generate fabric-textured `.glb` plush models + 4-angle Cycles preview renders (starting with **Munchy**).
-- **Living Plush AI & Animations**: Plushies hop with squash-and-stretch physics, nap on the picnic blanket with floating `Zzz`, admire the pond, and greet each other with sparkles.
-- **Playful Interactions**:
-  - Click any plush to pet/boop it (happy double-hop + hearts) and open its Plush Card.
-  - **Follow Mode** & **Hop (WASD)** to walk around the park as any plush (`Space` to jump).
-  - **Toss Poké Ball (`1`)** & **Drop Berry (`2`)** — plushies chase and boop the ball or munch berries in 3 bites.
-  - **Photo Mode (`P`)** — hides UI and downloads a crisp PNG postcard (with optional framed border).
+- **Miniature Cozy Park Diorama**: Rolling grass island, animated Lilypad Pond (with floating pool ring & swimming for aquatic plushies), Picnic Meadow with gingham blanket & berry basket, Shady Grove with interactive Campfire & berry trees, swaying grass/flowers, and Day/Sunset/Night/Auto real-time sky.
+- **Custom Blender Plush Pipeline**: Automated headless Blender 3.6 scripts generate fabric-textured `.glb` plush models + 4-angle Cycles preview renders (**Munchy**, **Kaoya**, and **Udon**).
+- **Signature Plush Moves (`G`)**:
+  - **Munchy** — *Big Snack* (pulls out a giant berry and chomps it in 3 happy bites).
+  - **Kaoya** — *Confused* (lifts both flippers to the sides of his head and tilts confused with `?` bubbles & psychic rings).
+  - **Udon** — *Tail Cannon* (launches his Slowpoke tail flying and regrows a brand-new one 3 times!).
+- **Living Plush AI, Swimming & Toys**:
+  - Click any plush to pet, dress up (hats/scarves/bowties), view its Tush Tag & real photo, Follow, or **Hop (WASD)** (Kaoya & Udon swim with water ripples!).
+  - **Toys (`1`–`5`)**: Poké Ball, Berries, Wind-Up Music Box (plushies dance!), Bubble Wand, and **Bouncy Plush Trampoline Cushion** (360° super-bounce!).
+  - **Interactive Campfire (`F`)** & **Cozy Decorating Mode (`D`)** with `localStorage` persistence.
+  - **Photo Mode (`P`)** & **Postcard Scrapbook Album (`B`)** — saves framed Polaroid postcards in your browser.
 
 ## Quick Start
 
@@ -43,13 +46,16 @@ The self-contained static bundle is written to `web/dist/` (configured with `bas
 | --- | --- |
 | Orbit / Pan / Zoom | Left-drag / Right-drag / Scroll |
 | Pet & Select Plush | Click plush |
-| Toss Ball / Berry / Music Box / Bubbles | `1` / `2` / `3` / `4` then click meadow |
+| Trigger Signature Move | `G` (or Plush Card button) |
+| Ball / Berry / Music / Bubbles / Bouncy Cushion | `1` / `2` / `3` / `4` / `5` then click meadow |
+| Light / Extinguish Campfire | `F` (or click campfire in Shady Grove) |
+| Decorate Park (Saved) | `D` then click meadow |
 | Start / Stop Golden Berry Hunt | `H` |
 | Call Everyone to Picnic | `C` |
-| Cycle Day / Sunset / Night | `T` |
+| Cycle Day / Sunset / Night / Auto Sky | `T` |
 | Cycle Clear / Sakura / Rain / Snow | `E` |
 | Toggle Cozy Sound SFX | `M` |
-| Hop Around (in WASD mode) | `WASD` or Arrow keys + `Space` |
-| Photo Mode | `P` (`Space`/`Enter` to snap) |
+| Hop / Swim Around (in WASD mode) | `WASD` or Arrow keys + `Space` |
+| Photo Mode / Postcard Scrapbook Album | `P` (`Space`/`Enter` to snap) / `B` |
 | Reset Camera / Cancel Tool | `R` / `Esc` |
 | Toggle Controls Guide | `?` |

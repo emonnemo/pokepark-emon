@@ -5,20 +5,28 @@ import { ACCESSORIES, type AccessoryId } from '../plush/accessories';
 import type { FriendshipStore } from '../plush/friendship';
 import { resolvePublicAssetUrl } from '../plush/plushLoader';
 import type { PlushAgent } from '../plush/plushAgent';
-import type { TimeOfDay } from '../scene/lighting';
+import { SIGNATURE_MOVES } from '../plush/signatureMoves';
+import { DECOR_CATALOG, type DecorKind } from '../scene/decorations';
+import type { MoodSelection } from '../scene/lighting';
 import type { WeatherKind } from '../scene/weather';
 
 export interface HudCallbacks {
   onSelectPreset: (preset: CameraPresetId) => void;
   onSelectPlushById: (id: string) => void;
   onSelectTool: (tool: ParkToolMode) => void;
-  onSelectMood: (mood: TimeOfDay) => void;
+  onSelectMood: (mood: MoodSelection) => void;
   onSelectWeather: (weather: WeatherKind) => void;
   onCallEveryone: () => void;
   onToggleBerryHunt: () => void;
+  onToggleCampfire: () => void;
+  onOpenAlbum: () => void;
+  onSelectDecorKind: (kind: DecorKind) => void;
+  onUndoDecor: () => void;
+  onClearDecor: () => void;
   onToggleMute: () => boolean;
   onEnterPhotoMode: () => void;
   onPetSelected: () => void;
+  onTriggerSignature: () => void;
   onToggleFollow: () => void;
   onToggleControl: () => void;
   onEquipAccessory: (accessory: AccessoryId) => void;
@@ -29,8 +37,11 @@ export interface HudCallbacks {
 export interface ParkHud {
   setActivePreset: (preset: CameraPresetId | null) => void;
   setActiveTool: (tool: ParkToolMode) => void;
-  setActiveMood: (mood: TimeOfDay) => void;
+  setActiveMood: (mood: MoodSelection) => void;
   setActiveWeather: (weather: WeatherKind) => void;
+  setCampfireLit: (lit: boolean) => void;
+  setAlbumCount: (count: number) => void;
+  setActiveDecorKind: (kind: DecorKind) => void;
   setMuted: (muted: boolean) => void;
   syncBerryHunt: (state: BerryHuntState) => void;
   syncSelection: (
@@ -50,10 +61,11 @@ const PRESET_BUTTONS: Array<{ id: CameraPresetId; label: string }> = [
   { id: 'grove', label: 'Shady Grove' },
 ];
 
-const MOOD_BUTTONS: Array<{ id: TimeOfDay; icon: string; label: string }> = [
+const MOOD_BUTTONS: Array<{ id: MoodSelection; icon: string; label: string }> = [
   { id: 'day', icon: '☀', label: 'Day' },
   { id: 'sunset', icon: '🌅', label: 'Sunset' },
   { id: 'night', icon: '🌙', label: 'Night' },
+  { id: 'auto', icon: '🕐', label: 'Auto (Real Time)' },
 ];
 
 const WEATHER_BUTTONS: Array<{ id: WeatherKind; icon: string; label: string }> = [
@@ -88,13 +100,13 @@ export function createHud(
         <div class="help-popover hidden" id="help-popover" role="dialog" aria-label="Park controls guide">
           <h3>Park Guide</h3>
           <ul>
-            <li><strong>Click a plush</strong> — Pet, dress up with hats/scarves, or read its Tush Tag</li>
-            <li><strong>Hop (WASD)</strong> — Steer a plush with <code>WASD</code> / Arrows + <code>Space</code></li>
-            <li><strong>Toys (<code>1</code>–<code>4</code>)</strong> — Ball, Berry, Wind-Up Music Box, Bubble Wand</li>
-            <li><strong>Berry Hunt (<code>H</code>)</strong> — Find 8 hidden golden berries around the park</li>
-            <li><strong>Call All (<code>C</code>)</strong> — Whistle to gather everyone for a group photo</li>
-            <li><strong>Time (<code>T</code>) &amp; Weather (<code>E</code>)</strong> — Day/Sunset/Night + Sakura/Rain/Snow</li>
-            <li><strong>Photo Mode (<code>P</code>)</strong> — Hide UI and save a framed PNG postcard</li>
+            <li><strong>Head Pats &amp; Click</strong> — Move your cursor gently over a plush's head to pet it, or click for its card &amp; <strong>Signature Move (<code>G</code>)</strong></li>
+            <li><strong>Hop (WASD)</strong> — Steer a plush with <code>WASD</code> / Arrows + <code>Space</code> (Kaoya &amp; Udon can swim!)</li>
+            <li><strong>Toys (<code>1</code>–<code>5</code>)</strong> — Ball, Berry, Music Box, Bubbles, Bouncy Cushion</li>
+            <li><strong>Campfire (<code>F</code>) &amp; Decor (<code>D</code>)</strong> — Light the Shady Grove hearth or place saved meadow props</li>
+            <li><strong>Berry Hunt (<code>H</code>) &amp; Call All (<code>C</code>)</strong> — Hunt 8 golden berries or gather for a photo</li>
+            <li><strong>Time (<code>T</code>) &amp; Weather (<code>E</code>)</strong> — Day/Sunset/Night/Auto + Sakura/Rain/Snow</li>
+            <li><strong>Photo Mode (<code>P</code>) &amp; Album (<code>B</code>)</strong> — Snap PNG postcards &amp; browse your scrapbook</li>
             <li><strong>Sound (<code>M</code>) / Reset (<code>R</code>)</strong> — Toggle cozy audio or reset camera</li>
           </ul>
         </div>
@@ -121,6 +133,10 @@ export function createHud(
           ).join('')}
         </div>
 
+        <button class="album-btn" id="btn-album" title="Postcard Scrapbook (B)">
+          📖 <span class="album-badge hidden" id="album-badge">0</span>
+        </button>
+
         <button class="sound-btn${initialMuted ? ' muted' : ''}" id="btn-sound" title="Toggle Sound (M)">
           ${initialMuted ? '🔇' : '🔊'}
         </button>
@@ -142,6 +158,18 @@ export function createHud(
     <div class="hud-bottom-row">
       <div class="hud-bottom-center">
         <div class="toolbar-stack">
+          <div class="decor-subbar hidden" id="decor-subbar" role="toolbar" aria-label="Park decorations">
+            ${DECOR_CATALOG.map(
+              (d, idx) =>
+                `<button class="decor-chip${idx === 0 ? ' active' : ''}" data-decor="${d.id}" title="${d.label}">
+                  ${d.icon} ${d.label}
+                </button>`,
+            ).join('')}
+            <span class="toolbar-divider"></span>
+            <button class="decor-chip util" id="btn-decor-undo" title="Remove last placed prop">↩ Undo</button>
+            <button class="decor-chip util" id="btn-decor-clear" title="Clear all placed props">Clear</button>
+          </div>
+
           <div class="toy-bar" role="toolbar" aria-label="Park toys and actions">
             <button class="toy-btn" id="tool-ball" data-tool="ball" title="Toss a Poké Ball (1)">
               <span class="toy-icon ball-icon"></span> Ball
@@ -155,9 +183,19 @@ export function createHud(
             <button class="toy-btn" id="tool-bubbles" data-tool="bubbles" title="Blow Soap Bubbles (4)">
               🫧 Bubbles
             </button>
+            <button class="toy-btn" id="tool-cushion" data-tool="cushion" title="Place Bouncy Plush Cushion (5)">
+              🟠 Bounce
+            </button>
+            <span class="toolbar-divider"></span>
+            <button class="toy-btn fire-btn" id="btn-campfire" title="Light / Extinguish Shady Grove Campfire (F)">
+              🔥 Fire
+            </button>
+            <button class="toy-btn" id="tool-decor" data-tool="decor" title="Decorate Meadow (D)">
+              🪴 Decor
+            </button>
             <span class="toolbar-divider"></span>
             <button class="toy-btn whistle-btn" id="btn-call-all" title="Call everyone to the Picnic Meadow (C)">
-              📣 Call All
+              📣 Call
             </button>
             <button class="toy-btn hunt-btn" id="btn-berry-hunt" title="Start Golden Berry Hunt (H)">
               🍓 Hunt
@@ -175,7 +213,7 @@ export function createHud(
           </div>
         </div>
         <div class="controls-hint" id="controls-hint">
-          Click plush to pet · 1–4 Toys · C Call All · H Hunt · T Time · E Weather · P Photo
+          Click plush to pet · G Signature Move · 1–5 Toys · F Fire · D Decor · B Album · P Photo
         </div>
       </div>
 
@@ -206,6 +244,9 @@ export function createHud(
             <span id="plush-card-mood">Exploring the park</span>
           </div>
           <p class="plush-bio" id="plush-card-bio"></p>
+          <button class="action-btn signature-btn" id="btn-signature" title="Trigger signature move (G)">
+            ✨ Signature Move
+          </button>
           <div class="plush-actions">
             <button class="action-btn pet-btn" id="btn-pet">♥ Pet</button>
             <button class="action-btn" id="btn-follow">Follow</button>
@@ -248,7 +289,14 @@ export function createHud(
   const tabButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.card-tab'));
   const tabPanels = Array.from(root.querySelectorAll<HTMLElement>('.tab-panel'));
   const accButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.acc-btn'));
+  const decorButtons = Array.from(root.querySelectorAll<HTMLButtonElement>('.decor-chip[data-decor]'));
 
+  const decorSubbar = root.querySelector<HTMLElement>('#decor-subbar')!;
+  const decorUndoBtn = root.querySelector<HTMLButtonElement>('#btn-decor-undo')!;
+  const decorClearBtn = root.querySelector<HTMLButtonElement>('#btn-decor-clear')!;
+  const campfireBtn = root.querySelector<HTMLButtonElement>('#btn-campfire')!;
+  const albumBtn = root.querySelector<HTMLButtonElement>('#btn-album')!;
+  const albumBadge = root.querySelector<HTMLElement>('#album-badge')!;
   const callAllBtn = root.querySelector<HTMLButtonElement>('#btn-call-all')!;
   const huntBtn = root.querySelector<HTMLButtonElement>('#btn-berry-hunt')!;
   const photoBtn = root.querySelector<HTMLButtonElement>('#btn-photo-mode')!;
@@ -265,6 +313,7 @@ export function createHud(
   const bioEl = root.querySelector<HTMLElement>('#plush-card-bio')!;
   const moodEl = root.querySelector<HTMLElement>('#plush-card-mood')!;
   const hintEl = root.querySelector<HTMLElement>('#controls-hint')!;
+  const btnSignature = root.querySelector<HTMLButtonElement>('#btn-signature')!;
   const btnPet = root.querySelector<HTMLButtonElement>('#btn-pet')!;
   const btnFollow = root.querySelector<HTMLButtonElement>('#btn-follow')!;
   const btnControl = root.querySelector<HTMLButtonElement>('#btn-control')!;
@@ -338,9 +387,10 @@ export function createHud(
     for (const btn of toolButtons) {
       btn.classList.toggle('active', btn.dataset.tool === tool);
     }
+    decorSubbar.classList.toggle('hidden', tool !== 'decor');
   };
 
-  const setActiveMood = (mood: TimeOfDay) => {
+  const setActiveMood = (mood: MoodSelection) => {
     for (const btn of moodButtons) {
       btn.classList.toggle('active', btn.dataset.mood === mood);
     }
@@ -349,6 +399,21 @@ export function createHud(
   const setActiveWeather = (weather: WeatherKind) => {
     for (const btn of weatherButtons) {
       btn.classList.toggle('active', btn.dataset.weather === weather);
+    }
+  };
+
+  const setCampfireLit = (lit: boolean) => {
+    campfireBtn.classList.toggle('active', lit);
+  };
+
+  const setAlbumCount = (count: number) => {
+    albumBadge.textContent = String(count);
+    albumBadge.classList.toggle('hidden', count <= 0);
+  };
+
+  const setActiveDecorKind = (kind: DecorKind) => {
+    for (const btn of decorButtons) {
+      btn.classList.toggle('active', btn.dataset.decor === kind);
     }
   };
 
@@ -393,7 +458,7 @@ export function createHud(
 
   for (const btn of moodButtons) {
     btn.addEventListener('click', () => {
-      const mood = btn.dataset.mood as TimeOfDay;
+      const mood = btn.dataset.mood as MoodSelection;
       setActiveMood(mood);
       callbacks.onSelectMood(mood);
     });
@@ -406,6 +471,16 @@ export function createHud(
       callbacks.onSelectWeather(w);
     });
   }
+
+  for (const btn of decorButtons) {
+    btn.addEventListener('click', () => {
+      const kind = btn.dataset.decor as DecorKind;
+      setActiveDecorKind(kind);
+      callbacks.onSelectDecorKind(kind);
+    });
+  }
+  decorUndoBtn.addEventListener('click', () => callbacks.onUndoDecor());
+  decorClearBtn.addEventListener('click', () => callbacks.onClearDecor());
 
   for (const pill of rosterButtons) {
     pill.addEventListener('click', () => {
@@ -421,6 +496,8 @@ export function createHud(
     });
   }
 
+  campfireBtn.addEventListener('click', () => callbacks.onToggleCampfire());
+  albumBtn.addEventListener('click', () => callbacks.onOpenAlbum());
   callAllBtn.addEventListener('click', () => callbacks.onCallEveryone());
   huntBtn.addEventListener('click', () => callbacks.onToggleBerryHunt());
   huntStopBtn.addEventListener('click', () => callbacks.onToggleBerryHunt());
@@ -430,6 +507,7 @@ export function createHud(
     setMuted(nowMuted);
   });
 
+  btnSignature.addEventListener('click', () => callbacks.onTriggerSignature());
   btnPet.addEventListener('click', () => callbacks.onPetSelected());
   btnFollow.addEventListener('click', () => callbacks.onToggleFollow());
   btnControl.addEventListener('click', () => callbacks.onToggleControl());
@@ -440,6 +518,9 @@ export function createHud(
     setActiveTool,
     setActiveMood,
     setActiveWeather,
+    setCampfireLit,
+    setAlbumCount,
+    setActiveDecorKind,
     setMuted,
     refreshFriendship,
     syncBerryHunt(state) {
@@ -476,6 +557,8 @@ export function createHud(
         speciesEl.textContent = selected.entry.species;
         bioEl.textContent = selected.entry.personality.bio;
         moodEl.textContent = selected.moodText;
+        const sigMeta = SIGNATURE_MOVES[selected.entry.id];
+        btnSignature.textContent = sigMeta ? `${sigMeta.buttonLabel} (G)` : '✨ Signature Move (G)';
         refreshFriendship(selected);
 
         btnFollow.classList.toggle('active', isFollowing);
@@ -493,15 +576,19 @@ export function createHud(
         hintEl.textContent = 'Click grass to place the Wind-Up Music Box! · Press Esc to cancel';
       } else if (toolMode === 'bubbles') {
         hintEl.textContent = 'Click anywhere on the meadow to blow floating Bubbles! · Esc to cancel';
+      } else if (toolMode === 'cushion') {
+        hintEl.textContent = 'Click grass to place the Bouncy Plush Cushion! · Press Esc to cancel';
+      } else if (toolMode === 'decor') {
+        hintEl.textContent = 'Click meadow to place saved park decorations! · Press Esc to finish';
       } else if (isControlling) {
         hintEl.textContent =
-          'WASD / Arrows to hop around · Space to jump · Drag to orbit · Esc to stop';
+          'WASD / Arrows to hop around · Space to jump · G Signature Move · Esc to stop';
       } else if (isFollowing) {
         hintEl.textContent =
-          'Following plush · Drag to orbit · Click plush to pet · P Photo Mode · Esc to exit';
+          'Following plush · G Signature Move · Click plush to pet · P Photo Mode · Esc to exit';
       } else {
         hintEl.textContent =
-          'Click plush to pet · 1–4 Toys · C Call All · H Hunt · T Time · E Weather · P Photo';
+          'Click plush to pet · G Signature Move · 1–5 Toys · F Fire · D Decor · B Album · P Photo';
       }
     },
     updateMood(selected) {

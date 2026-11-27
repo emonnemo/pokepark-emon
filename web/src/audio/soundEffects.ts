@@ -18,7 +18,12 @@ export interface CozySoundRig {
   playMusicBoxNote: (step: number) => void;
   playHuntPickup: (count: number) => void;
   playHuntWin: () => void;
+  playSplash: () => void;
+  playBoing: () => void;
+  playTailShoot: () => void;
+  playConfused: () => void;
   setRainAmbience: (active: boolean) => void;
+  setCampfireAmbience: (active: boolean) => void;
 }
 
 const STORAGE_KEY = 'plush-park-muted';
@@ -51,6 +56,9 @@ export function createCozySound(): CozySoundRig {
   let rainWanted = false;
   let rainNode: AudioBufferSourceNode | null = null;
   let rainGain: GainNode | null = null;
+  let fireWanted = false;
+  let fireNode: AudioBufferSourceNode | null = null;
+  let fireGain: GainNode | null = null;
 
   try {
     muted = window.localStorage.getItem(STORAGE_KEY) === '1';
@@ -126,6 +134,60 @@ export function createCozySound(): CozySoundRig {
     rainGain = gain;
   }
 
+  function syncFireLoop(): void {
+    if (!fireWanted || muted) {
+      if (fireNode) {
+        try {
+          fireNode.stop();
+        } catch {
+          // Already stopped
+        }
+        fireNode.disconnect();
+        fireNode = null;
+      }
+      if (fireGain) {
+        fireGain.disconnect();
+        fireGain = null;
+      }
+      return;
+    }
+
+    if (fireNode) return;
+    const audio = ensureContext();
+    if (!audio) return;
+
+    const length = audio.sampleRate * 2;
+    const buffer = audio.createBuffer(1, length, audio.sampleRate);
+    const data = buffer.getChannelData(0);
+    // Warm soft hearth crackle + low rumble
+    let low = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      low = low * 0.96 + white * 0.04;
+      const crackle = Math.random() < 0.0014 ? (Math.random() * 2 - 1) * 0.8 : 0;
+      data[i] = low * 0.65 + crackle;
+    }
+
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 1400;
+
+    const gain = audio.createGain();
+    gain.gain.value = 0.05;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(audio.destination);
+    src.start();
+
+    fireNode = src;
+    fireGain = gain;
+  }
+
   function playTone(
     freqStart: number,
     freqEnd: number,
@@ -196,6 +258,7 @@ export function createCozySound(): CozySoundRig {
         // Ignore storage restrictions
       }
       syncRainLoop();
+      syncFireLoop();
     },
     toggleMute() {
       this.setMuted(!muted);
@@ -266,9 +329,34 @@ export function createCozySound(): CozySoundRig {
         playTone(f, f, 0.36, 0.075, 'triangle', idx * 0.09);
       });
     },
+    playSplash() {
+      // Soft playful water plop + airy splash
+      playTone(320, 680, 0.11, 0.06, 'sine', 0);
+      playNoiseBurst(0.14, 0.05, 1350, 0.015);
+    },
+    playBoing() {
+      // Joyful springy trampoline boing!
+      playTone(190, 560, 0.24, 0.095, 'sine', 0);
+      playTone(320, 740, 0.18, 0.05, 'triangle', 0.06);
+    },
+    playTailShoot() {
+      // Comical plush pop-whoosh!
+      playTone(260, 680, 0.14, 0.085, 'triangle', 0);
+      playNoiseBurst(0.08, 0.05, 1500, 0.02);
+    },
+    playConfused() {
+      // Wobbly Psyduck psychic confusion woo-woo!
+      playTone(520, 660, 0.16, 0.06, 'sine', 0);
+      playTone(660, 480, 0.18, 0.06, 'sine', 0.15);
+      playTone(480, 640, 0.2, 0.055, 'sine', 0.31);
+    },
     setRainAmbience(active: boolean) {
       rainWanted = active;
       syncRainLoop();
+    },
+    setCampfireAmbience(active: boolean) {
+      fireWanted = active;
+      syncFireLoop();
     },
   };
 }

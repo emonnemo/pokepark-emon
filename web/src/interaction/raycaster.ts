@@ -2,11 +2,20 @@ import * as THREE from 'three';
 import type { PlushAgent } from '../plush/plushAgent';
 import type { ParkWorld } from '../scene/parkWorld';
 
-export type ParkToolMode = 'interact' | 'ball' | 'berry' | 'music' | 'bubbles';
+export type ParkToolMode =
+  | 'interact'
+  | 'ball'
+  | 'berry'
+  | 'music'
+  | 'bubbles'
+  | 'cushion'
+  | 'decor';
 export type GroundToolMode = Exclude<ParkToolMode, 'interact'>;
 
 export interface RaycasterCallbacks {
   onClickPlush: (agent: PlushAgent) => void;
+  onStrokeHead: (agent: PlushAgent, rubDirX: number, fullReward: boolean) => void;
+  onClickCampfire: () => void;
   onClickEmpty: () => void;
   onUseToolAtGround: (tool: GroundToolMode, groundPoint: THREE.Vector3) => void;
 }
@@ -24,6 +33,8 @@ const TOOL_AIM_COLORS: Record<GroundToolMode, number> = {
   berry: 0x4ea3ff,
   music: 0xf4b64c,
   bubbles: 0x73d8e8,
+  cushion: 0xf27d63,
+  decor: 0x6ec96b,
 };
 
 export function createPlushInteraction(
@@ -31,6 +42,7 @@ export function createPlushInteraction(
   camera: THREE.Camera,
   agents: PlushAgent[],
   park: ParkWorld,
+  campfireHitbox: THREE.Object3D,
   callbacks: RaycasterCallbacks,
 ): PlushInteractionRig {
   const group = new THREE.Group();
@@ -38,6 +50,7 @@ export function createPlushInteraction(
   const pointer = new THREE.Vector2();
 
   let hoveredAgent: PlushAgent | null = null;
+  let hoveredCampfire = false;
   let selectedAgent: PlushAgent | null = null;
   let toolMode: ParkToolMode = 'interact';
   let indicatorsHidden = false;
@@ -83,17 +96,23 @@ export function createPlushInteraction(
     raycaster.setFromCamera(pointer, camera);
   }
 
-  function pickPlush(clientX: number, clientY: number): PlushAgent | null {
+  function pickInteractive(clientX: number, clientY: number): {
+    agent: PlushAgent | null;
+    campfire: boolean;
+  } {
     updatePointer(clientX, clientY);
-    const roots = agents.map((a) => a.root);
-    const hits = raycaster.intersectObjects(roots, true);
+    const targets: THREE.Object3D[] = [...agents.map((a) => a.root), campfireHitbox];
+    const hits = raycaster.intersectObjects(targets, true);
     for (const hit of hits) {
+      if (hit.object.userData?.isCampfire) {
+        return { agent: null, campfire: true };
+      }
       const id = hit.object.userData?.plushId as string | undefined;
       if (id && agentById.has(id)) {
-        return agentById.get(id)!;
+        return { agent: agentById.get(id)!, campfire: false };
       }
     }
-    return null;
+    return { agent: null, campfire: false };
   }
 
   function pickWalkableGround(clientX: number, clientY: number): THREE.Vector3 | null {
@@ -111,30 +130,123 @@ export function createPlushInteraction(
   let downY = 0;
   let isPointerDown = false;
 
+  // Cursor-near-head gentle petting tracker
+  const projHead = new THREE.Vector3();
+  let lastMoveX = 0;
+  let lastMoveY = 0;
+  let hasLastMove = false;
+  let headPetAgentId: string | null = null;
+  let strokeAccumPx = 0;
+  let rewardAccumPx = 0;
+  let lastStrokeTime = 0;
+  let lastRewardTime = 0;
+
+  function findAgentNearHead(clientX: number, clientY: number): PlushAgent | null {
+    const rect = domElement.getBoundingClientRect();
+    let best: PlushAgent | null = null;
+    let bestDist = Infinity;
+
+    for (const agent of agents) {
+      agent.getHeadCenterWorld(projHead);
+      const camDist = camera.position.distanceTo(projHead);
+      projHead.project(camera);
+      // Ignore if behind camera
+      if (projHead.z < -1 || projHead.z > 1) continue;
+
+      const sx = rect.left + (projHead.x * 0.5 + 0.5) * rect.width;
+      const sy = rect.top + (-projHead.y * 0.5 + 0.5) * rect.height;
+      const distPx = Math.hypot(clientX - sx, clientY - sy);
+
+      // Perspective-friendly head pet radius in screen pixels
+      const headRadiusPx = THREE.MathUtils.clamp((640 / Math.max(2.5, camDist)) * agent.baseScale, 38, 125);
+      if (distPx <= headRadiusPx && distPx < bestDist) {
+        bestDist = distPx;
+        best = agent;
+      }
+    }
+    return best;
+  }
+
   domElement.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     isPointerDown = true;
     downX = e.clientX;
     downY = e.clientY;
+    domElement.classList.remove('petting-cursor');
+  });
+
+  domElement.addEventListener('pointerleave', () => {
+    hasLastMove = false;
+    headPetAgentId = null;
+    strokeAccumPx = 0;
+    rewardAccumPx = 0;
+    domElement.classList.remove('petting-cursor');
   });
 
   domElement.addEventListener('pointermove', (e) => {
     if (isPointerDown) return;
     if (indicatorsHidden) {
       hoveredAgent = null;
+      hoveredCampfire = false;
       aimPoint = null;
+      domElement.classList.remove('petting-cursor');
       domElement.style.cursor = 'grab';
       return;
     }
 
     if (toolMode !== 'interact') {
       hoveredAgent = null;
+      hoveredCampfire = false;
       aimPoint = pickWalkableGround(e.clientX, e.clientY);
+      domElement.classList.remove('petting-cursor');
       domElement.style.cursor = aimPoint ? 'crosshair' : 'grab';
     } else {
       aimPoint = null;
-      hoveredAgent = pickPlush(e.clientX, e.clientY);
-      domElement.style.cursor = hoveredAgent ? 'pointer' : 'grab';
+      const picked = pickInteractive(e.clientX, e.clientY);
+      const headAgent = findAgentNearHead(e.clientX, e.clientY);
+      hoveredAgent = picked.agent ?? headAgent;
+      hoveredCampfire = picked.campfire;
+
+      const dx = hasLastMove ? e.clientX - lastMoveX : 0;
+      const dy = hasLastMove ? e.clientY - lastMoveY : 0;
+      const movePx = Math.hypot(dx, dy);
+      lastMoveX = e.clientX;
+      lastMoveY = e.clientY;
+      hasLastMove = true;
+
+      if (headAgent) {
+        domElement.classList.add('petting-cursor');
+        domElement.style.cursor = '';
+
+        if (headPetAgentId !== headAgent.entry.id) {
+          headPetAgentId = headAgent.entry.id;
+          strokeAccumPx = 0;
+          rewardAccumPx = 0;
+        }
+
+        const stepPx = Math.min(movePx, 36);
+        strokeAccumPx += stepPx;
+        rewardAccumPx += stepPx;
+
+        const now = performance.now();
+        if (strokeAccumPx >= 24 && now - lastStrokeTime >= 115) {
+          strokeAccumPx = 0;
+          lastStrokeTime = now;
+          const fullReward = rewardAccumPx >= 135 && now - lastRewardTime >= 750;
+          if (fullReward) {
+            rewardAccumPx = 0;
+            lastRewardTime = now;
+          }
+          const rubDir = Math.abs(dx) > 1 ? Math.sign(dx) : Math.sin(now * 0.01);
+          callbacks.onStrokeHead(headAgent, rubDir, fullReward);
+        }
+      } else {
+        headPetAgentId = null;
+        strokeAccumPx = 0;
+        rewardAccumPx = 0;
+        domElement.classList.remove('petting-cursor');
+        domElement.style.cursor = hoveredAgent || hoveredCampfire ? 'pointer' : 'grab';
+      }
     }
   });
 
@@ -153,9 +265,11 @@ export function createPlushInteraction(
       return;
     }
 
-    const hitAgent = pickPlush(e.clientX, e.clientY);
-    if (hitAgent) {
-      callbacks.onClickPlush(hitAgent);
+    const picked = pickInteractive(e.clientX, e.clientY);
+    if (picked.campfire) {
+      callbacks.onClickCampfire();
+    } else if (picked.agent) {
+      callbacks.onClickPlush(picked.agent);
     } else {
       callbacks.onClickEmpty();
     }
@@ -204,8 +318,11 @@ export function createPlushInteraction(
       }
       indicatorRing.visible = true;
       const pos = target.root.position;
-      const groundY = park.getTerrainHeight(pos.x, pos.z) + 0.055;
-      indicatorRing.position.set(pos.x, groundY, pos.z);
+      const terrainY = park.getTerrainHeight(pos.x, pos.z);
+      const surfaceY = park.isInsidePond(pos.x, pos.z, 0)
+        ? Math.max(terrainY, park.waterLevel)
+        : terrainY;
+      indicatorRing.position.set(pos.x, surfaceY + 0.055, pos.z);
 
       const isSelected = target === selectedAgent;
       const pulse = 1 + Math.sin(elapsed * (isSelected ? 4.2 : 3.0)) * 0.06;

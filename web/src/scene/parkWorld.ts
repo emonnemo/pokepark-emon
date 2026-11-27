@@ -13,12 +13,15 @@ export interface ObstacleCircle {
   x: number;
   z: number;
   radius: number;
+  isPond?: boolean;
 }
 
 export interface ParkWorld {
   group: THREE.Group;
   islandRadius: number;
   walkableRadius: number;
+  waterLevel: number;
+  pondRadii: { rx: number; rz: number };
   zones: Record<ParkZoneId, ParkZone>;
   obstacles: ObstacleCircle[];
   pathPoints: THREE.Vector2[];
@@ -651,7 +654,7 @@ export function createParkWorld(): ParkWorld {
 
   // Initial obstacles (pond water area + picnic basket)
   const obstacles: ObstacleCircle[] = [
-    { x: POND_CENTER.x, z: POND_CENTER.y, radius: Math.max(POND_RX, POND_RZ) + 0.2 },
+    { x: POND_CENTER.x, z: POND_CENTER.y, radius: Math.max(POND_RX, POND_RZ) + 0.2, isPond: true },
     { x: PICNIC_CENTER.x - 1.0, z: PICNIC_CENTER.y - 0.9, radius: 0.85 },
   ];
 
@@ -684,6 +687,8 @@ export function createParkWorld(): ParkWorld {
     group,
     islandRadius: ISLAND_RADIUS,
     walkableRadius: WALKABLE_RADIUS,
+    waterLevel: WATER_LEVEL,
+    pondRadii: { rx: POND_RX, rz: POND_RZ },
     zones,
     obstacles,
     pathPoints: path.points,

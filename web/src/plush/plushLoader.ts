@@ -9,9 +9,11 @@ import { createPlaceholderBuddy } from './placeholders';
 import { PLUSH_ROSTER } from './plushRegistry';
 import {
   PlushAgent,
+  type CampfireInfo,
   type PlayerMoveInput,
   type PlushActivityCallbacks,
 } from './plushAgent';
+import { buildPlushAnimRig } from './signatureMoves';
 
 export interface PlushCollectionRig {
   group: THREE.Group;
@@ -26,6 +28,7 @@ export interface PlushCollectionRig {
     controlledId: string | null,
     playerInput?: PlayerMoveInput,
     callbacks?: PlushActivityCallbacks,
+    campfire?: CampfireInfo,
   ) => void;
 }
 
@@ -111,6 +114,7 @@ export function createPlushCollection(
           (gltf) => {
             tagPlushMeshes(gltf.scene, entry.id);
             modelHolder.add(gltf.scene);
+            agent.attachAnimRig(buildPlushAnimRig(entry.id, gltf.scene));
             markLoaded();
             resolve();
           },
@@ -157,10 +161,10 @@ export function createPlushCollection(
     getAgentById(id: string) {
       return agents.find((a) => a.entry.id === id);
     },
-    update(delta, elapsed, toySystem, weather, controlledId, playerInput, callbacks) {
+    update(delta, elapsed, toySystem, weather, controlledId, playerInput, callbacks, campfire) {
       for (const agent of agents) {
         const input = agent.entry.id === controlledId ? playerInput : undefined;
-        agent.update(delta, elapsed, agents, toySystem, weather, input, callbacks);
+        agent.update(delta, elapsed, agents, toySystem, weather, input, callbacks, campfire);
       }
     },
   };

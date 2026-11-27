@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 
 export type TimeOfDay = 'day' | 'sunset' | 'night';
+export type MoodSelection = TimeOfDay | 'auto';
+
+export function resolveLocalTimeOfDay(date = new Date()): TimeOfDay {
+  const hour = date.getHours() + date.getMinutes() / 60;
+  if (hour >= 6 && hour < 17) return 'day';
+  if (hour >= 17 && hour < 19.5) return 'sunset';
+  return 'night';
+}
 
 export interface AtmosphereRig {
-  setMood: (mood: TimeOfDay) => void;
+  setMood: (mood: MoodSelection) => void;
+  getMoodSelection: () => MoodSelection;
   getMood: () => TimeOfDay;
   getNightFactor: () => number;
   update: (delta: number, elapsed: number) => void;
@@ -375,17 +384,28 @@ export function setupLightingAndAtmosphere(scene: THREE.Scene): AtmosphereRig {
   const fireflies = new THREE.Points(ffGeo, ffMat);
   scene.add(fireflies);
 
+  let moodSelection: MoodSelection = 'day';
   let currentMood: TimeOfDay = 'day';
+  let autoCheckTimer = 0;
   let lampFactor = 0;
   let fireflyFactor = 0;
 
   return {
-    setMood(mood: TimeOfDay) {
-      currentMood = mood;
+    setMood(mood: MoodSelection) {
+      moodSelection = mood;
+      currentMood = mood === 'auto' ? resolveLocalTimeOfDay() : mood;
     },
+    getMoodSelection: () => moodSelection,
     getMood: () => currentMood,
     getNightFactor: () => lampFactor,
     update(delta: number, elapsed: number) {
+      if (moodSelection === 'auto') {
+        autoCheckTimer += delta;
+        if (autoCheckTimer > 30) {
+          autoCheckTimer = 0;
+          currentMood = resolveLocalTimeOfDay();
+        }
+      }
       const target = MOOD_PALETTES[currentMood];
       const t = 1 - Math.exp(-delta * 2.8);
 

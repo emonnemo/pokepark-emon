@@ -5,11 +5,13 @@ export type ParticleKind =
   | 'sparkle'
   | 'zzz'
   | 'dust'
+  | 'splash'
   | 'emote_alert'
   | 'emote_berry'
-  | 'emote_music';
+  | 'emote_music'
+  | 'emote_confused';
 
-export type EmoteKind = 'alert' | 'berry' | 'music';
+export type EmoteKind = 'alert' | 'berry' | 'music' | 'confused';
 
 interface ActiveParticle {
   sprite: THREE.Sprite;
@@ -22,12 +24,20 @@ interface ActiveParticle {
   kind: ParticleKind;
 }
 
+interface ActiveRipple {
+  mesh: THREE.Mesh;
+  age: number;
+  maxAge: number;
+}
+
 export interface ParticleSystem {
   group: THREE.Group;
   spawnHearts: (origin: THREE.Vector3, count?: number) => void;
   spawnSparkles: (origin: THREE.Vector3, count?: number) => void;
   spawnZzz: (origin: THREE.Vector3) => void;
   spawnHopDust: (origin: THREE.Vector3) => void;
+  spawnSplash: (origin: THREE.Vector3, count?: number) => void;
+  spawnWaterRipple: (x: number, y: number, z: number) => void;
   spawnEmote: (origin: THREE.Vector3, emote: EmoteKind) => void;
   update: (delta: number, elapsed: number) => void;
 }
@@ -122,6 +132,19 @@ function createDustTexture(): THREE.CanvasTexture {
   });
 }
 
+function createSplashTexture(): THREE.CanvasTexture {
+  return makeCanvasTexture((ctx, s) => {
+    const grad = ctx.createRadialGradient(s / 2 - 6, s / 2 - 6, 4, s / 2, s / 2, s / 2 - 12);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    grad.addColorStop(0.55, 'rgba(155, 235, 245, 0.92)');
+    grad.addColorStop(1, 'rgba(103, 211, 223, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(s / 2, s / 2, s / 2 - 12, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
 function createEmoteBubbleTexture(emote: EmoteKind): THREE.CanvasTexture {
   return makeCanvasTexture((ctx, s) => {
     const cx = s / 2;
@@ -151,6 +174,12 @@ function createEmoteBubbleTexture(emote: EmoteKind): THREE.CanvasTexture {
       ctx.textBaseline = 'middle';
       ctx.font = '900 54px "Nunito", "SF Pro Rounded", sans-serif';
       ctx.fillText('!', cx, cy + 3);
+    } else if (emote === 'confused') {
+      ctx.fillStyle = '#8c64d8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 52px "Nunito", "SF Pro Rounded", sans-serif';
+      ctx.fillText('?', cx, cy + 3);
     } else if (emote === 'music') {
       ctx.fillStyle = '#f08c46';
       ctx.textAlign = 'center';
@@ -190,12 +219,17 @@ export function createParticleSystem(): ParticleSystem {
     sparkle: createSparkleTexture(),
     zzz: createZzzTexture(),
     dust: createDustTexture(),
+    splash: createSplashTexture(),
     emote_alert: createEmoteBubbleTexture('alert'),
     emote_berry: createEmoteBubbleTexture('berry'),
     emote_music: createEmoteBubbleTexture('music'),
+    emote_confused: createEmoteBubbleTexture('confused'),
   };
 
   const active: ActiveParticle[] = [];
+  const ripples: ActiveRipple[] = [];
+  const rippleGeo = new THREE.RingGeometry(0.28, 0.38, 28);
+  rippleGeo.rotateX(-Math.PI / 2);
 
   function spawn(
     kind: ParticleKind,
@@ -272,13 +306,41 @@ export function createParticleSystem(): ParticleSystem {
         spawn('dust', pos, vel, 0.26 + Math.random() * 0.1, 0.48, 0.0);
       }
     },
+    spawnSplash(origin: THREE.Vector3, count = 7) {
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+        const pos = origin.clone().add(new THREE.Vector3(Math.cos(a) * 0.22, 0.12, Math.sin(a) * 0.22));
+        const vel = new THREE.Vector3(
+          Math.cos(a) * (0.7 + Math.random() * 0.5),
+          1.45 + Math.random() * 0.65,
+          Math.sin(a) * (0.7 + Math.random() * 0.5),
+        );
+        spawn('splash', pos, vel, 0.22 + Math.random() * 0.12, 0.58 + Math.random() * 0.18, 0.0);
+      }
+    },
+    spawnWaterRipple(x: number, y: number, z: number) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf0fdff,
+        transparent: true,
+        opacity: 0.68,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(rippleGeo, mat);
+      mesh.position.set(x, y, z);
+      mesh.scale.setScalar(0.65);
+      group.add(mesh);
+      ripples.push({ mesh, age: 0, maxAge: 1.25 });
+    },
     spawnEmote(origin: THREE.Vector3, emote: EmoteKind) {
       const kind: ParticleKind =
         emote === 'alert'
           ? 'emote_alert'
           : emote === 'berry'
             ? 'emote_berry'
-            : 'emote_music';
+            : emote === 'confused'
+              ? 'emote_confused'
+              : 'emote_music';
       const pos = origin.clone().add(new THREE.Vector3(0, 0.36, 0));
       spawn(kind, pos, new THREE.Vector3(0, 0.28, 0), 0.62, 1.35, 0.0);
     },
@@ -294,6 +356,9 @@ export function createParticleSystem(): ParticleSystem {
         }
 
         const t = p.age / p.maxAge;
+        if (p.kind === 'splash') {
+          p.velocity.y -= 4.8 * delta;
+        }
         p.sprite.position.addScaledVector(p.velocity, delta);
         // Gentle air drag on horizontal velocity
         p.velocity.x *= Math.exp(-delta * 1.6);
@@ -314,6 +379,21 @@ export function createParticleSystem(): ParticleSystem {
         // Smooth fade-out
         const mat = p.sprite.material as THREE.SpriteMaterial;
         mat.opacity = t < 0.6 ? 1 : Math.max(0, 1 - (t - 0.6) / 0.4);
+      }
+
+      // Expand & fade flat water ripples on the pond surface
+      for (let i = ripples.length - 1; i >= 0; i--) {
+        const r = ripples[i];
+        r.age += delta;
+        if (r.age >= r.maxAge) {
+          group.remove(r.mesh);
+          (r.mesh.material as THREE.Material).dispose();
+          ripples.splice(i, 1);
+          continue;
+        }
+        const t = r.age / r.maxAge;
+        r.mesh.scale.setScalar(0.65 + t * 2.4);
+        (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.62;
       }
     },
   };

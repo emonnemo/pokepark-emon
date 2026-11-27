@@ -9,7 +9,7 @@ export interface PhotoModeRig {
 export interface PhotoModeCallbacks {
   onChange: (active: boolean) => void;
   renderBeforeCapture: () => void;
-  onSnap?: () => void;
+  onSnap?: (composedCanvas: HTMLCanvasElement) => void;
 }
 
 export function createPhotoMode(
@@ -67,17 +67,14 @@ export function createPhotoMode(
   function composeAndDownload(): void {
     // Render one clean frame right before reading canvas pixels
     callbacks.renderBeforeCapture();
-    callbacks.onSnap?.();
     triggerFlash();
 
     const stamp = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const filename = `pokemon-plush-park-${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}-${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}.png`;
 
-    let dataUrl: string;
-    if (!postcardFrame) {
-      dataUrl = canvas.toDataURL('image/png');
-    } else {
+    let exportCanvas: HTMLCanvasElement = canvas;
+    if (postcardFrame) {
       const srcW = canvas.width;
       const srcH = canvas.height;
       const border = Math.round(Math.min(srcW, srcH) * 0.045);
@@ -88,16 +85,13 @@ export function createPhotoMode(
       out.height = srcH + border + bottomBand;
       const ctx = out.getContext('2d')!;
 
-      // Warm cozy postcard cream cardstock
       ctx.fillStyle = '#fffaf0';
       ctx.fillRect(0, 0, out.width, out.height);
 
-      // Subtle inner shadow frame around the photo
       ctx.fillStyle = 'rgba(72, 58, 42, 0.14)';
       ctx.fillRect(border - 2, border - 2, srcW + 4, srcH + 4);
       ctx.drawImage(canvas, border, border, srcW, srcH);
 
-      // Cozy caption & date stamp in the bottom postcard strip
       const textY = border + srcH + bottomBand * 0.56;
       const fontSize = Math.max(18, Math.round(bottomBand * 0.36));
       ctx.fillStyle = '#4a3d33';
@@ -116,15 +110,17 @@ export function createPhotoMode(
       ctx.textAlign = 'right';
       ctx.fillText(dateStr, out.width - border - 4, textY);
 
-      dataUrl = out.toDataURL('image/png');
+      exportCanvas = out;
     }
 
+    callbacks.onSnap?.(exportCanvas);
+
     const link = document.createElement('a');
-    link.href = dataUrl;
+    link.href = exportCanvas.toDataURL('image/png');
     link.download = filename;
     link.click();
 
-    showToast(postcardFrame ? 'Postcard saved!' : 'Snapshot saved!');
+    showToast(postcardFrame ? 'Postcard saved to Album & downloads!' : 'Snapshot saved!');
   }
 
   function setActive(next: boolean): void {

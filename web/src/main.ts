@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import './style.css';
-import { setupLightingAndAtmosphere, type TimeOfDay } from './scene/lighting';
+import { setupLightingAndAtmosphere, type MoodSelection } from './scene/lighting';
 import { createParkWorld } from './scene/parkWorld';
 import { createParkProps } from './scene/props';
+import { createCampfireAndPondExtras } from './scene/campfire';
+import { createDecorationSystem, type DecorKind } from './scene/decorations';
 import { createWeatherSystem, type WeatherKind } from './scene/weather';
 import { createPlushCollection } from './plush/plushLoader';
 import { createFriendshipStore } from './plush/friendship';
+import { createSignatureEffects } from './plush/signatureMoves';
 import type { PlushAgent } from './plush/plushAgent';
 import { createCameraRig } from './interaction/cameraRig';
 import { createParticleSystem } from './interaction/particles';
@@ -13,10 +16,11 @@ import { createToySystem } from './interaction/toys';
 import { createBerryHunt } from './interaction/berryHunt';
 import { createPlushInteraction, type ParkToolMode } from './interaction/raycaster';
 import { createCozySound } from './audio/soundEffects';
-import { createHud } from './ui/hud';
+import { createHud, type ParkHud } from './ui/hud';
 import { createPhotoMode } from './ui/photoMode';
+import { createPostcardAlbum } from './ui/album';
 
-const MOOD_CYCLE: TimeOfDay[] = ['day', 'sunset', 'night'];
+const MOOD_CYCLE: MoodSelection[] = ['day', 'sunset', 'night', 'auto'];
 const WEATHER_CYCLE: WeatherKind[] = ['clear', 'sakura', 'rain', 'snow'];
 
 function init(): void {
@@ -53,11 +57,20 @@ function init(): void {
   const parkProps = createParkProps(parkWorld);
   scene.add(parkProps.group);
 
+  const campfireRig = createCampfireAndPondExtras(parkWorld);
+  scene.add(campfireRig.group);
+
   const weatherSystem = createWeatherSystem();
   scene.add(weatherSystem.group);
 
   const particles = createParticleSystem();
   scene.add(particles.group);
+
+  const decorations = createDecorationSystem(parkWorld, particles);
+  scene.add(decorations.group);
+
+  const signatureEffects = createSignatureEffects(particles, sound);
+  scene.add(signatureEffects.group);
 
   const toySystem = createToySystem(parkWorld, particles, sound);
   scene.add(toySystem.group);
@@ -100,6 +113,12 @@ function init(): void {
   let selectedAgent: PlushAgent | null = null;
   let controlledAgent: PlushAgent | null = null;
   let toolMode: ParkToolMode = 'interact';
+  let activeDecorKind: DecorKind = 'tent';
+  let hud: ParkHud | undefined;
+
+  const album = createPostcardAlbum((count) => {
+    hud?.setAlbumCount(count);
+  });
 
   const stopControlling = () => {
     if (controlledAgent) {
@@ -109,9 +128,12 @@ function init(): void {
   };
 
   const setToolMode = (nextMode: ParkToolMode) => {
-    // Clicking Music Box again while it's playing also turns it off cleanly
+    // Clicking Music Box or Cushion again while active also turns it off cleanly
     if (nextMode === 'interact' && toolMode === 'music' && toySystem.musicBox.active) {
       toySystem.removeMusicBox();
+    }
+    if (nextMode === 'interact' && toolMode === 'cushion' && toySystem.cushion.active) {
+      toySystem.removeCushion();
     }
     toolMode = nextMode;
     interaction.setToolMode(nextMode);
@@ -124,9 +146,9 @@ function init(): void {
     const isControlling =
       selectedAgent !== null && controlledAgent === selectedAgent;
     interaction.setSelected(selectedAgent);
-    hud.syncSelection(selectedAgent, isFollowing, isControlling, toolMode);
+    hud?.syncSelection(selectedAgent, isFollowing, isControlling, toolMode);
     if (isFollowing) {
-      hud.setActivePreset(null);
+      hud?.setActivePreset(null);
     }
   };
 
@@ -160,16 +182,40 @@ function init(): void {
       agent.callToGather(new THREE.Vector2(x, z), faceYaw);
     });
 
-    hud.setActivePreset('picnic');
+    hud?.setActivePreset('picnic');
     cameraRig.goToPreset('picnic');
     syncUi();
+  };
+
+  const toggleCampfire = () => {
+    const nowLit = campfireRig.toggleCampfire();
+    sound.setCampfireAmbience(nowLit);
+    sound.playMoodSwitch();
+    hud?.setCampfireLit(nowLit);
+    if (nowLit) {
+      particles.spawnSparkles(
+        campfireRig.campfirePos.clone().add(new THREE.Vector3(0, 0.7, 0)),
+        6,
+      );
+    }
+  };
+
+  const triggerSelectedSignature = () => {
+    const target = selectedAgent ?? controlledAgent;
+    if (!target) return;
+    target.triggerSignatureMove(
+      signatureEffects,
+      cameraRig.camera.position,
+      plushActivityCallbacks,
+    );
+    hud?.updateMood(selectedAgent);
   };
 
   const toggleBerryHunt = () => {
     const state = berryHunt.getState();
     if (state.active) {
       berryHunt.stop();
-      hud.syncBerryHunt(berryHunt.getState());
+      hud?.syncBerryHunt(berryHunt.getState());
       return;
     }
 
@@ -187,19 +233,19 @@ function init(): void {
       }
     }
     berryHunt.start();
-    hud.syncBerryHunt(berryHunt.getState());
+    hud?.syncBerryHunt(berryHunt.getState());
     syncUi();
   };
 
-  const applyMood = (mood: TimeOfDay) => {
+  const applyMood = (mood: MoodSelection) => {
     atmosphere.setMood(mood);
-    hud.setActiveMood(mood);
+    hud?.setActiveMood(mood);
     sound.playMoodSwitch();
   };
 
   const applyWeather = (weather: WeatherKind) => {
     weatherSystem.setWeather(weather);
-    hud.setActiveWeather(weather);
+    hud?.setActiveWeather(weather);
     sound.setRainAmbience(weather === 'rain');
     sound.playMoodSwitch();
   };
@@ -209,9 +255,23 @@ function init(): void {
     cameraRig.camera,
     plushCollection.agents,
     parkWorld,
+    campfireRig.getCampfireHitbox(),
     {
       onClickPlush(agent) {
         selectAgent(agent, true);
+      },
+      onStrokeHead(agent, rubDirX, fullReward) {
+        agent.strokeHead(cameraRig.camera.position, rubDirX, fullReward);
+        if (fullReward) {
+          friendship.recordPet(agent.entry.id, agent.entry.defaultNote);
+          if (selectedAgent?.entry.id === agent.entry.id) {
+            hud?.refreshFriendship(selectedAgent);
+          }
+          sound.playPet();
+        }
+      },
+      onClickCampfire() {
+        toggleCampfire();
       },
       onClickEmpty() {
         if (!cameraRig.getFollowTarget() && !controlledAgent) {
@@ -225,8 +285,13 @@ function init(): void {
           toySystem.dropBerry(groundPoint);
         } else if (tool === 'music') {
           toySystem.placeMusicBox(groundPoint);
-        } else {
+        } else if (tool === 'bubbles') {
           toySystem.blowBubbles(groundPoint);
+        } else if (tool === 'cushion') {
+          toySystem.placeCushion(groundPoint);
+        } else if (tool === 'decor') {
+          decorations.place(activeDecorKind, groundPoint);
+          sound.playDropBerry();
         }
       },
     },
@@ -246,12 +311,13 @@ function init(): void {
       interaction.setIndicatorsHidden(true);
       renderer.render(scene, cameraRig.camera);
     },
-    onSnap() {
+    onSnap(composedCanvas) {
       sound.playShutter();
+      album.saveFromCanvas(composedCanvas);
     },
   });
 
-  const hud = createHud(hudRoot, plushCollection.agents, friendship, sound.isMuted(), {
+  hud = createHud(hudRoot, plushCollection.agents, friendship, sound.isMuted(), {
     onSelectPreset(preset) {
       stopControlling();
       cameraRig.goToPreset(preset);
@@ -280,6 +346,23 @@ function init(): void {
     onToggleBerryHunt() {
       toggleBerryHunt();
     },
+    onToggleCampfire() {
+      toggleCampfire();
+    },
+    onOpenAlbum() {
+      album.open();
+    },
+    onSelectDecorKind(kind) {
+      activeDecorKind = kind;
+    },
+    onUndoDecor() {
+      decorations.undo();
+      sound.playMoodSwitch();
+    },
+    onClearDecor() {
+      decorations.clearAll();
+      sound.playMoodSwitch();
+    },
     onToggleMute() {
       return sound.toggleMute();
     },
@@ -290,9 +373,12 @@ function init(): void {
       if (selectedAgent) {
         selectedAgent.pet(cameraRig.camera.position);
         friendship.recordPet(selectedAgent.entry.id, selectedAgent.entry.defaultNote);
-        hud.refreshFriendship(selectedAgent);
+        hud?.refreshFriendship(selectedAgent);
         sound.playPet();
       }
+    },
+    onTriggerSignature() {
+      triggerSelectedSignature();
     },
     onToggleFollow() {
       if (!selectedAgent) return;
@@ -322,7 +408,7 @@ function init(): void {
       if (!selectedAgent) return;
       selectedAgent.setAccessory(accessory, true);
       friendship.setOutfit(selectedAgent.entry.id, accessory, selectedAgent.entry.defaultNote);
-      hud.refreshFriendship(selectedAgent);
+      hud?.refreshFriendship(selectedAgent);
       sound.playPet();
     },
     onSaveNote(note) {
@@ -334,6 +420,7 @@ function init(): void {
       selectAgent(null);
     },
   });
+  hud.setAlbumCount(album.getCount());
 
   const plushActivityCallbacks = {
     onBerryMunched(plushId: string) {
@@ -341,7 +428,7 @@ function init(): void {
       if (!a) return;
       friendship.recordBerry(plushId, a.entry.defaultNote);
       if (selectedAgent?.entry.id === plushId) {
-        hud.refreshFriendship(selectedAgent);
+        hud?.refreshFriendship(selectedAgent);
       }
     },
     onBoop(plushId: string) {
@@ -349,8 +436,20 @@ function init(): void {
       if (!a) return;
       friendship.recordBoop(plushId, a.entry.defaultNote);
       if (selectedAgent?.entry.id === plushId) {
-        hud.refreshFriendship(selectedAgent);
+        hud?.refreshFriendship(selectedAgent);
       }
+    },
+    onSplash() {
+      sound.playSplash();
+    },
+    onConfused() {
+      sound.playConfused();
+    },
+    onBoing() {
+      sound.playBoing();
+    },
+    onNibble(finished: boolean) {
+      sound.playNibble(finished);
     },
   };
 
@@ -380,10 +479,17 @@ function init(): void {
       jumpQueued = true;
     } else if (key === 'p' && !event.metaKey && !event.ctrlKey) {
       photoMode.enter();
+    } else if (key === 'b' && !event.metaKey && !event.ctrlKey) {
+      album.open();
+    } else if (key === 'g' && !event.metaKey && !event.ctrlKey) {
+      triggerSelectedSignature();
+    } else if (key === 'f' && !event.metaKey && !event.ctrlKey) {
+      toggleCampfire();
     } else if (key === 'm' && !event.metaKey && !event.ctrlKey) {
-      hud.setMuted(sound.toggleMute());
+      hud?.setMuted(sound.toggleMute());
     } else if (key === 't' && !event.metaKey && !event.ctrlKey && !controlledAgent) {
-      const nextIdx = (MOOD_CYCLE.indexOf(atmosphere.getMood()) + 1) % MOOD_CYCLE.length;
+      const nextIdx =
+        (MOOD_CYCLE.indexOf(atmosphere.getMoodSelection()) + 1) % MOOD_CYCLE.length;
       applyMood(MOOD_CYCLE[nextIdx]);
     } else if (key === 'e' && !event.metaKey && !event.ctrlKey && !controlledAgent) {
       const nextIdx = (WEATHER_CYCLE.indexOf(weatherSystem.getWeather()) + 1) % WEATHER_CYCLE.length;
@@ -400,6 +506,10 @@ function init(): void {
       setToolMode(toolMode === 'music' ? 'interact' : 'music');
     } else if (key === '4' && !controlledAgent) {
       setToolMode(toolMode === 'bubbles' ? 'interact' : 'bubbles');
+    } else if (key === '5' && !controlledAgent) {
+      setToolMode(toolMode === 'cushion' ? 'interact' : 'cushion');
+    } else if (key === 'd' && !event.metaKey && !event.ctrlKey && !controlledAgent) {
+      setToolMode(toolMode === 'decor' ? 'interact' : 'decor');
     } else if (key === 'escape') {
       if (toolMode !== 'interact') {
         setToolMode('interact');
@@ -415,7 +525,7 @@ function init(): void {
     } else if (key === 'r' && !event.metaKey && !event.ctrlKey && !controlledAgent) {
       stopControlling();
       setToolMode('interact');
-      hud.setActivePreset('overview');
+      hud?.setActivePreset('overview');
       cameraRig.goToPreset('overview');
       syncUi();
     }
@@ -474,10 +584,14 @@ function init(): void {
 
     const activeWeather = weatherSystem.getWeather();
     atmosphere.update(delta, elapsed);
+    const nightFactor = atmosphere.getNightFactor();
     parkWorld.update(elapsed);
-    parkProps.update(elapsed, atmosphere.getNightFactor());
+    parkProps.update(elapsed, nightFactor);
+    campfireRig.update(delta, elapsed);
+    decorations.update(elapsed, nightFactor);
     weatherSystem.update(delta, elapsed);
     toySystem.update(delta, elapsed);
+    signatureEffects.update(delta);
     plushCollection.update(
       delta,
       elapsed,
@@ -486,6 +600,7 @@ function init(): void {
       controlledAgent?.entry.id ?? null,
       playerInput,
       plushActivityCallbacks,
+      { lit: campfireRig.isCampfireLit(), position: campfireRig.campfirePos },
     );
 
     // Update Berry Hunt collector (controlled plush or Munchy)
@@ -497,19 +612,19 @@ function init(): void {
       () => {
         if (hunter) {
           friendship.recordBerry(hunter.entry.id, hunter.entry.defaultNote);
-          hud.refreshFriendship(selectedAgent);
+          hud?.refreshFriendship(selectedAgent);
         }
-        hud.syncBerryHunt(berryHunt.getState());
+        hud?.syncBerryHunt(berryHunt.getState());
       },
       () => {
-        hud.syncBerryHunt(berryHunt.getState());
+        hud?.syncBerryHunt(berryHunt.getState());
       },
     );
 
     particles.update(delta, elapsed);
     interaction.update(elapsed);
     cameraRig.update(delta);
-    hud.updateMood(selectedAgent);
+    hud?.updateMood(selectedAgent);
 
     renderer.render(scene, cameraRig.camera);
   }

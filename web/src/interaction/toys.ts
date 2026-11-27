@@ -39,15 +39,24 @@ export interface MusicBoxState {
   beatPhase: number;
 }
 
+export interface CushionState {
+  active: boolean;
+  position: THREE.Vector3;
+}
+
 export interface ToySystem {
   group: THREE.Group;
   toys: ActiveToy[];
   bubbles: ActiveBubble[];
   musicBox: MusicBoxState;
+  cushion: CushionState;
   tossBall: (fromPos: THREE.Vector3, targetGround: THREE.Vector3) => void;
   dropBerry: (targetGround: THREE.Vector3) => void;
   placeMusicBox: (targetGround: THREE.Vector3) => void;
   removeMusicBox: () => void;
+  placeCushion: (targetGround: THREE.Vector3) => void;
+  removeCushion: () => void;
+  triggerCushionBounce: () => void;
   blowBubbles: (targetGround: THREE.Vector3) => void;
   popBubble: (bubble: ActiveBubble) => void;
   boopBall: (toy: ActiveToy, kickerPos: THREE.Vector3) => void;
@@ -175,6 +184,31 @@ function createMusicBoxMesh(): { group: THREE.Group; crank: THREE.Group } {
   return { group, crank };
 }
 
+function createBouncyCushionMesh(): THREE.Group {
+  const group = new THREE.Group();
+  const coralMat = new THREE.MeshStandardMaterial({ color: 0xf27d63, roughness: 0.86 });
+  const creamMat = new THREE.MeshStandardMaterial({ color: 0xfff5e0, roughness: 0.88 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.55 });
+
+  // Giant plump Poké-inspired bouncy trampoline cushion!
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, 0.34, 28), coralMat);
+  body.position.y = 0.17;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  const topPad = new THREE.Mesh(new THREE.CylinderGeometry(0.84, 0.92, 0.12, 28), creamMat);
+  topPad.position.y = 0.36;
+  topPad.receiveShadow = true;
+  group.add(topPad);
+
+  const centerBtn = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.08, 20), goldMat);
+  centerBtn.position.y = 0.43;
+  group.add(centerBtn);
+
+  return group;
+}
+
 export function createToySystem(
   park: ParkWorld,
   particles: ParticleSystem,
@@ -200,6 +234,17 @@ export function createToySystem(
   let musicNoteTimer = 0;
   let musicAge = 0;
 
+  // Bouncy Plush Trampoline Cushion (max 1 active at a time)
+  const cushionMesh = createBouncyCushionMesh();
+  cushionMesh.visible = false;
+  group.add(cushionMesh);
+
+  const cushion: CushionState = {
+    active: false,
+    position: new THREE.Vector3(),
+  };
+  let cushionSquish = 0;
+
   // Shared iridescent bubble geometry/material colors
   const bubbleGeo = new THREE.SphereGeometry(0.24, 16, 12);
   const bubbleColors = [0xd6f4ff, 0xffe2f6, 0xe8ffea, 0xfff5d4];
@@ -222,6 +267,7 @@ export function createToySystem(
     toys,
     bubbles,
     musicBox,
+    cushion,
     tossBall(fromPos: THREE.Vector3, targetGround: THREE.Vector3) {
       for (let i = toys.length - 1; i >= 0; i--) {
         if (toys[i].kind === 'ball') {
@@ -322,6 +368,27 @@ export function createToySystem(
       particles.spawnHopDust(musicBox.position);
       musicBox.active = false;
       musicVisual.group.visible = false;
+    },
+    placeCushion(targetGround: THREE.Vector3) {
+      const y = park.getTerrainHeight(targetGround.x, targetGround.z);
+      cushion.position.set(targetGround.x, y, targetGround.z);
+      cushion.active = true;
+      cushionMesh.position.copy(cushion.position);
+      cushionMesh.visible = true;
+      cushionSquish = 1.0;
+      particles.spawnSparkles(cushion.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 6);
+      sound?.playBoing();
+    },
+    removeCushion() {
+      if (!cushion.active) return;
+      particles.spawnHopDust(cushion.position);
+      cushion.active = false;
+      cushionMesh.visible = false;
+    },
+    triggerCushionBounce() {
+      cushionSquish = 1.0;
+      particles.spawnSparkles(cushion.position.clone().add(new THREE.Vector3(0, 0.55, 0)), 7);
+      sound?.playBoing();
     },
     blowBubbles(targetGround: THREE.Vector3) {
       sound?.playBubbleBlow();
@@ -439,6 +506,15 @@ export function createToySystem(
         if (musicAge > 32) {
           this.removeMusicBox();
         }
+      }
+
+      // Springy cushion squish animation
+      if (cushion.active && cushionSquish > 0.001) {
+        cushionSquish = Math.max(0, cushionSquish - delta * 2.6);
+        const wobble = Math.sin(cushionSquish * Math.PI * 3) * cushionSquish * 0.28;
+        cushionMesh.scale.set(1 + wobble * 0.5, 1 - wobble, 1 + wobble * 0.5);
+      } else if (cushion.active) {
+        cushionMesh.scale.set(1, 1, 1);
       }
 
       // Update floating Bubbles

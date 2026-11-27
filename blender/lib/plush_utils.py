@@ -401,6 +401,7 @@ def render_turntable_previews(
     preview_dir: str,
     plush_name: str,
     target_height: float = 1.45,
+    cam_dist_mult: float = 1.0,
 ) -> list[str]:
     """Render 4 studio preview PNGs (front, three_quarter, side, back) via Cycles CPU."""
     os.makedirs(preview_dir, exist_ok=True)
@@ -452,7 +453,7 @@ def render_turntable_previews(
     bpy.context.collection.objects.link(cam)
     scene.camera = cam
 
-    dist = target_height * 2.35
+    dist = target_height * 2.35 * cam_dist_mult
     cam_z = target_height * 0.56
 
     angles = [
