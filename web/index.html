@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="A cozy 3D virtual park in the browser where your Pokémon plushies hop, nap, chase Poké Balls, and munch berries."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23fffaf0' stroke='%233a322c' stroke-width='4'/%3E%3Cpath d='M2 32a30 30 0 0 1 60 0z' fill='%23eb6559' stroke='%233a322c' stroke-width='4'/%3E%3Cline x1='2' y1='32' x2='62' y2='32' stroke='%233a322c' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='9' fill='%23fffaf0' stroke='%233a322c' stroke-width='4'/%3E%3C/svg%3E"
+    />
+    <title>Pokémon Plush Park</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="park-canvas"></canvas>
+      <div id="hud-root"></div>
+      <div id="loading-screen" class="loading-screen" role="status" aria-live="polite">
+        <div class="loading-card">
+          <div class="loading-ball" aria-hidden="true"></div>
+          <h2>Pokémon Plush Park</h2>
+          <p id="loading-text">Waking up the plushies...</p>
+          <div class="loading-track">
+            <div id="loading-fill" class="loading-fill"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
