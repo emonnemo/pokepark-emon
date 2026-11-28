@@ -4,6 +4,7 @@ import { setupLightingAndAtmosphere, type MoodSelection } from './scene/lighting
 import { createParkWorld } from './scene/parkWorld';
 import { createParkProps } from './scene/props';
 import { createCampfireAndPondExtras } from './scene/campfire';
+import { createParkSlides } from './scene/slides';
 import { createDecorationSystem, type DecorKind } from './scene/decorations';
 import { createWeatherSystem, type WeatherKind } from './scene/weather';
 import { createPlushCollection } from './plush/plushLoader';
@@ -59,6 +60,9 @@ function init(): void {
 
   const campfireRig = createCampfireAndPondExtras(parkWorld);
   scene.add(campfireRig.group);
+
+  const parkSlides = createParkSlides(parkWorld);
+  scene.add(parkSlides.group);
 
   const weatherSystem = createWeatherSystem();
   scene.add(weatherSystem.group);
@@ -256,6 +260,7 @@ function init(): void {
     plushCollection.agents,
     parkWorld,
     campfireRig.getCampfireHitbox(),
+    parkSlides.getHitboxes(),
     {
       onClickPlush(agent) {
         selectAgent(agent, true);
@@ -272,6 +277,29 @@ function init(): void {
       },
       onClickCampfire() {
         toggleCampfire();
+      },
+      onClickSlide(slideId) {
+        const slide = parkSlides.getSlideById(slideId);
+        if (!slide || slide.occupiedBy) return;
+        // Send the currently selected plush, or pick the closest available plush!
+        let rider = selectedAgent ?? controlledAgent;
+        if (!rider) {
+          let bestDist = Infinity;
+          for (const a of plushCollection.agents) {
+            if (a.state === 'ride_slide') continue;
+            const d = a.root.position.distanceTo(slide.entryPos);
+            const bias = slide.isWaterSlide && a.entry.canSwim ? 0.65 : 1.0;
+            if (d * bias < bestDist) {
+              bestDist = d * bias;
+              rider = a;
+            }
+          }
+        }
+        if (rider) {
+          rider.sendToSlide(slide);
+          sound.playWhistle();
+          hud?.updateMood(selectedAgent);
+        }
       },
       onClickEmpty() {
         if (!cameraRig.getFollowTarget() && !controlledAgent) {
@@ -451,6 +479,15 @@ function init(): void {
     onNibble(finished: boolean) {
       sound.playNibble(finished);
     },
+    onClimbStep(step: number) {
+      sound.playClimbStep(step);
+    },
+    onSlideWhoosh() {
+      sound.playSlideWhoosh();
+    },
+    onGulp() {
+      sound.playGulp();
+    },
   };
 
   // Keyboard controls
@@ -588,6 +625,7 @@ function init(): void {
     parkWorld.update(elapsed);
     parkProps.update(elapsed, nightFactor);
     campfireRig.update(delta, elapsed);
+    parkSlides.update(delta, elapsed);
     decorations.update(elapsed, nightFactor);
     weatherSystem.update(delta, elapsed);
     toySystem.update(delta, elapsed);
@@ -601,6 +639,7 @@ function init(): void {
       playerInput,
       plushActivityCallbacks,
       { lit: campfireRig.isCampfireLit(), position: campfireRig.campfirePos },
+      parkSlides.slides,
     );
 
     // Update Berry Hunt collector (controlled plush or Munchy)

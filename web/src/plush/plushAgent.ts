@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { ParkWorld, ParkZoneId } from '../scene/parkWorld';
+import type { SlideDef } from '../scene/slides';
 import type { WeatherKind } from '../scene/weather';
 import type { ParticleSystem } from '../interaction/particles';
 import type { ActiveToy, ToySystem } from '../interaction/toys';
@@ -25,6 +26,7 @@ export type PlushState =
   | 'dance'
   | 'campfire'
   | 'super_bounce'
+  | 'ride_slide'
   | 'signature'
   | 'controlled';
 
@@ -47,6 +49,9 @@ export interface PlushActivityCallbacks {
   onConfused?: () => void;
   onBoing?: () => void;
   onNibble?: (finished: boolean) => void;
+  onClimbStep?: (step: number) => void;
+  onSlideWhoosh?: () => void;
+  onGulp?: () => void;
 }
 
 function shortestAngleDiff(from: number, to: number): number {
@@ -72,6 +77,8 @@ export class PlushAgent {
   private animRig: PlushAnimRig | null = null;
   private activeSigEffects: SignatureEffectsSystem | null = null;
   private giantSnackMesh: THREE.Group | null = null;
+  private bigMouthMesh: THREE.Group | null = null;
+  private feastBerryIndex = -1;
   private sigElapsed = 0;
   private sigDuration = 2.5;
   private sigStep = 0;
@@ -83,6 +90,17 @@ export class PlushAgent {
   private campfireArrived = false;
   private headPetTimer = 0;
   private headPetDir = 0;
+  private activeSlide: SlideDef | null = null;
+  private slidePhase: 'approach' | 'climb' | 'pause' | 'slide' | 'launch' = 'approach';
+  private slideProgress = 0;
+  private slideClimbStep = 0;
+  private slideSparkleTimer = 0;
+  private slideLaunchStart = new THREE.Vector3();
+  private slideCooldown = 0;
+  private steerDirX = 0;
+  private steerDirZ = 1;
+  private stuckTimer = 0;
+  private avoidTurnSign = 1;
   private stateTimer = 0;
   private targetPos = new THREE.Vector2();
   private targetZone: ParkZoneId | null = null;
@@ -122,6 +140,7 @@ export class PlushAgent {
     this.particles = particles;
     this.agentIndex = index;
     this.phaseOffset = index * 1.9;
+    this.avoidTurnSign = index % 2 === 0 ? 1 : -1;
     this.lookYaw = entry.rotY;
 
     if (entry.startNapping) {
@@ -197,9 +216,43 @@ export class PlushAgent {
 
   private clearGiantSnack(): void {
     if (this.giantSnackMesh) {
-      this.modelHolder.remove(this.giantSnackMesh);
+      this.giantSnackMesh.parent?.remove(this.giantSnackMesh);
       this.giantSnackMesh = null;
     }
+    if (this.bigMouthMesh) {
+      this.bigMouthMesh.parent?.remove(this.bigMouthMesh);
+      this.bigMouthMesh = null;
+    }
+    this.feastBerryIndex = -1;
+  }
+
+  private releaseSlide(): void {
+    if (this.activeSlide && this.activeSlide.occupiedBy === this.entry.id) {
+      this.activeSlide.occupiedBy = null;
+    }
+    this.activeSlide = null;
+  }
+
+  sendToSlide(slide: SlideDef): void {
+    if (slide.occupiedBy && slide.occupiedBy !== this.entry.id) return;
+    this.releaseToyClaim();
+    this.clearGiantSnack();
+    this.releaseSlide();
+
+    this.returnToControlled = this.state === 'controlled';
+    this.activeSlide = slide;
+    slide.occupiedBy = this.entry.id;
+    this.slidePhase = 'approach';
+    this.slideProgress = 0;
+    this.slideClimbStep = 0;
+    this.slideSparkleTimer = 0;
+    this.state = 'ride_slide';
+    this.stateTimer = 15.0;
+    this.stuckTimer = 0;
+    this.hopPhase = 0;
+    this.lastHopCycle = 0;
+    this.moodText = `Running to the ${slide.label}!`;
+    this.particles.spawnEmote(this.getHeadPosition(), 'alert');
   }
 
   triggerSignatureMove(
@@ -215,6 +268,7 @@ export class PlushAgent {
 
     this.releaseToyClaim();
     this.clearGiantSnack();
+    this.releaseSlide();
     this.returnToControlled = this.state === 'controlled';
     this.activeSigEffects = effects;
     this.state = 'signature';
@@ -226,11 +280,20 @@ export class PlushAgent {
     this.moodText = meta ? meta.moodText : 'Showing off a special move!';
 
     if (this.entry.id === 'munchy') {
-      this.sigDuration = 2.45;
-      const snack = effects.createGiantSnack();
-      snack.position.set(0, 0.56, 0.56);
-      this.modelHolder.add(snack);
-      this.giantSnackMesh = snack;
+      // 4 giant berries in a row! Open mouth REALLY wide -> gulp whole -> chew & get plumper!
+      this.sigDuration = 4.75;
+      this.feastBerryIndex = -1;
+      const mouth = effects.createBigOpenMouth();
+      mouth.scale.setScalar(0.001);
+      if (this.animRig?.headPivot) {
+        // Attach to headPivot so the huge open mouth tilts up when Munchy leans his head back!
+        mouth.position.set(0, 0.04, 0.31);
+        this.animRig.headPivot.add(mouth);
+      } else {
+        mouth.position.set(0, 0.76, 0.31);
+        this.modelHolder.add(mouth);
+      }
+      this.bigMouthMesh = mouth;
       this.particles.spawnEmote(this.getHeadPosition(), 'berry');
     } else if (this.entry.id === 'kaoya') {
       this.sigDuration = 3.2;
@@ -269,6 +332,7 @@ export class PlushAgent {
     if (active) {
       this.releaseToyClaim();
       this.clearGiantSnack();
+      this.releaseSlide();
       this.returnToControlled = false;
       this.state = 'controlled';
       this.moodText = 'Hopping around with you!';
@@ -276,7 +340,9 @@ export class PlushAgent {
       this.modelHolder.rotation.set(0, 0, 0);
     } else if (this.state === 'controlled' || this.returnToControlled) {
       this.returnToControlled = false;
-      this.enterIdle(1.8);
+      if (this.state === 'controlled') {
+        this.enterIdle(1.8);
+      }
     }
   }
 
@@ -290,7 +356,7 @@ export class PlushAgent {
     const wasControlled = this.state === 'controlled';
     if (wasControlled) {
       this.manualJumpTime = 0.55;
-    } else {
+    } else if (this.state !== 'ride_slide') {
       this.releaseToyClaim();
       this.clearGiantSnack();
       this.returnToControlled = false;
@@ -307,6 +373,7 @@ export class PlushAgent {
     if (this.state === 'controlled') return;
     this.releaseToyClaim();
     this.clearGiantSnack();
+    this.releaseSlide();
     this.returnToControlled = false;
     this.targetPos.copy(spot);
     this.gatherFaceYaw = faceYaw;
@@ -539,7 +606,8 @@ export class PlushAgent {
       toySystem.cushion.active &&
       this.cushionCooldown <= 0 &&
       this.state !== 'signature' &&
-      this.state !== 'super_bounce'
+      this.state !== 'super_bounce' &&
+      this.state !== 'ride_slide'
     ) {
       const cd = Math.hypot(
         toySystem.cushion.position.x - this.root.position.x,
@@ -576,7 +644,8 @@ export class PlushAgent {
       this.state === 'chase_toy' ||
       this.state === 'gather' ||
       this.state === 'signature' ||
-      this.state === 'super_bounce'
+      this.state === 'super_bounce' ||
+      this.state === 'ride_slide'
     ) {
       return;
     }
@@ -668,6 +737,7 @@ export class PlushAgent {
 
     for (const other of allAgents) {
       if (other === this) continue;
+      if (other.state === 'ride_slide' && other.slidePhase !== 'approach') continue;
       const dx = x - other.root.position.x;
       const dz = z - other.root.position.z;
       const dist = Math.hypot(dx, dz);
@@ -681,6 +751,130 @@ export class PlushAgent {
 
     this.root.position.x = x;
     this.root.position.z = z;
+  }
+
+  /**
+   * Steers smoothly around obstacles (slides, trees, benches, pond, other plushies)
+   * using tangential look-ahead avoidance + stuck recovery so plushies never get blocked.
+   */
+  private moveTowardTarget(
+    targetX: number,
+    targetZ: number,
+    speed: number,
+    delta: number,
+    allAgents: PlushAgent[],
+  ): void {
+    const startX = this.root.position.x;
+    const startZ = this.root.position.z;
+    const toTargetX = targetX - startX;
+    const toTargetZ = targetZ - startZ;
+    const targetDist = Math.hypot(toTargetX, toTargetZ);
+    if (targetDist < 0.001) return;
+
+    const goalX = toTargetX / targetDist;
+    const goalZ = toTargetZ / targetDist;
+
+    let steerX = goalX;
+    let steerZ = goalZ;
+
+    // 1. Tangential look-ahead avoidance around static obstacles
+    for (const obs of this.park.obstacles) {
+      if (obs.isPond && this.entry.canSwim) continue;
+      const toObsX = obs.x - startX;
+      const toObsZ = obs.z - startZ;
+      const dist = Math.hypot(toObsX, toObsZ);
+      const minClear = obs.radius + this.colliderRadius;
+      const avoidRange = minClear + 1.35;
+      if (dist > avoidRange || dist < 0.001) continue;
+
+      const obsDirX = toObsX / dist;
+      const obsDirZ = toObsZ / dist;
+      const ahead = obsDirX * goalX + obsDirZ * goalZ;
+      if (ahead < -0.15) continue;
+      if (dist > targetDist + obs.radius * 0.5 && dist > minClear + 0.25) continue;
+
+      const proximity = THREE.MathUtils.clamp(
+        (avoidRange - dist) / Math.max(0.25, avoidRange - minClear * 0.8),
+        0,
+        1.45,
+      );
+      const weight = proximity * proximity * 2.5;
+
+      const cross = goalX * obsDirZ - goalZ * obsDirX;
+      const turnSign = Math.abs(cross) < 0.24 ? this.avoidTurnSign : cross > 0 ? -1 : 1;
+
+      const tanX = -obsDirZ * turnSign;
+      const tanZ = obsDirX * turnSign;
+      steerX += (tanX * 1.4 - obsDirX * 0.65) * weight;
+      steerZ += (tanZ * 1.4 - obsDirZ * 0.65) * weight;
+    }
+
+    // 2. Smooth side-step around other grounded plushies
+    for (const other of allAgents) {
+      if (other === this) continue;
+      if (other.state === 'ride_slide' && other.slidePhase !== 'approach') continue;
+      const toOtherX = other.root.position.x - startX;
+      const toOtherZ = other.root.position.z - startZ;
+      const dist = Math.hypot(toOtherX, toOtherZ);
+      const avoidRange = 1.85;
+      if (dist > avoidRange || dist < 0.001) continue;
+
+      const ox = toOtherX / dist;
+      const oz = toOtherZ / dist;
+      const ahead = ox * goalX + oz * goalZ;
+      if (ahead < 0) continue;
+
+      const prox = (avoidRange - dist) / avoidRange;
+      const cross = goalX * oz - goalZ * ox;
+      const turnSign = Math.abs(cross) < 0.2 ? this.avoidTurnSign : cross > 0 ? -1 : 1;
+      steerX += (-oz * turnSign - ox * 0.5) * prox * 1.35;
+      steerZ += (ox * turnSign - oz * 0.5) * prox * 1.35;
+    }
+
+    // 3. Unstick tangential boost if squeezed in a tight corner
+    if (this.stuckTimer > 0.22) {
+      const nudge = Math.min(2.0, (this.stuckTimer - 0.22) * 2.6);
+      steerX += -goalZ * this.avoidTurnSign * nudge;
+      steerZ += goalX * this.avoidTurnSign * nudge;
+    }
+
+    const steerLen = Math.hypot(steerX, steerZ);
+    if (steerLen > 0.001) {
+      steerX /= steerLen;
+      steerZ /= steerLen;
+    } else {
+      steerX = -goalZ * this.avoidTurnSign;
+      steerZ = goalX * this.avoidTurnSign;
+    }
+
+    const blend = 1 - Math.exp(-delta * 10);
+    this.steerDirX = THREE.MathUtils.lerp(this.steerDirX, steerX, blend);
+    this.steerDirZ = THREE.MathUtils.lerp(this.steerDirZ, steerZ, blend);
+    const sLen = Math.hypot(this.steerDirX, this.steerDirZ);
+    if (sLen > 0.001) {
+      this.steerDirX /= sLen;
+      this.steerDirZ /= sLen;
+    } else {
+      this.steerDirX = steerX;
+      this.steerDirZ = steerZ;
+    }
+
+    this.lookYaw = Math.atan2(this.steerDirX, this.steerDirZ);
+    this.root.position.x += this.steerDirX * speed * delta;
+    this.root.position.z += this.steerDirZ * speed * delta;
+    this.resolveCollisions(allAgents);
+
+    const moved = Math.hypot(this.root.position.x - startX, this.root.position.z - startZ);
+    const expected = speed * delta;
+    if (expected > 0.001 && moved < expected * 0.32) {
+      this.stuckTimer += delta;
+      if (this.stuckTimer > 1.3) {
+        this.avoidTurnSign *= -1;
+        this.stuckTimer = 0.25;
+      }
+    } else {
+      this.stuckTimer = Math.max(0, this.stuckTimer - delta * 2.2);
+    }
   }
 
   private isCurrentlySwimming(): boolean {
@@ -710,14 +904,31 @@ export class PlushAgent {
     playerInput?: PlayerMoveInput,
     callbacks?: PlushActivityCallbacks,
     campfire?: CampfireInfo,
+    slides?: SlideDef[],
   ): void {
     this.greetCooldown = Math.max(0, this.greetCooldown - delta);
     this.toyInterestCooldown = Math.max(0, this.toyInterestCooldown - delta);
     this.cushionCooldown = Math.max(0, this.cushionCooldown - delta);
     this.campfireCooldown = Math.max(0, this.campfireCooldown - delta);
     this.headPetTimer = Math.max(0, this.headPetTimer - delta);
+    this.slideCooldown = Math.max(0, this.slideCooldown - delta);
 
     this.checkNearbyToysAndMusic(toySystem, campfire, callbacks);
+
+    // Let a WASD-controlled plush automatically climb a slide if you hop right up to the ladder!
+    if (this.state === 'controlled' && slides && this.slideCooldown <= 0) {
+      for (const s of slides) {
+        if (s.occupiedBy) continue;
+        const d = Math.hypot(
+          s.entryPos.x - this.root.position.x,
+          s.entryPos.z - this.root.position.z,
+        );
+        if (d < 1.0) {
+          this.sendToSlide(s);
+          break;
+        }
+      }
+    }
 
     const inWater = this.isCurrentlySwimming();
     if (inWater && !this.wasInWater) {
@@ -738,36 +949,332 @@ export class PlushAgent {
     let waddleZ = 0;
     let napTiltX = 0;
     let spinY = 0;
+    let overrideWorldY = false;
 
-    if (this.state === 'signature') {
+    if (this.state === 'ride_slide') {
+      const slide = this.activeSlide;
+      if (!slide) {
+        this.enterIdle(1.5, weather);
+      } else if (this.slidePhase === 'approach') {
+        this.stateTimer -= delta;
+        const dx = slide.entryPos.x - this.root.position.x;
+        const dz = slide.entryPos.z - this.root.position.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.72) {
+          this.slidePhase = 'climb';
+          this.slideProgress = 0;
+          this.slideClimbStep = 0;
+          this.lookYaw = slide.ladderDirYaw;
+          this.moodText = `Climbing the ${slide.label}!`;
+        } else if (this.stateTimer <= 0) {
+          this.releaseSlide();
+          this.enterIdle(1.5, weather);
+        } else {
+          const speed = this.entry.personality.hopSpeed * 1.38;
+          this.moveTowardTarget(slide.entryPos.x, slide.entryPos.z, speed, delta, allAgents);
+
+          this.hopPhase += delta * 9.0;
+          const hopSin = Math.abs(Math.sin(this.hopPhase));
+          hopOffsetY = hopSin * this.entry.personality.hopHeight * 1.05;
+          stretchY = 1 + (hopSin - 0.3) * 0.14;
+          squashXZ = 1 - (hopSin - 0.3) * 0.08;
+          waddleZ = Math.sin(this.hopPhase) * 0.1;
+        }
+      } else if (this.slidePhase === 'climb') {
+        overrideWorldY = true;
+        this.slideProgress += delta / 1.05;
+        const t = Math.min(1, this.slideProgress);
+        slide.sampleClimb(t, this.root.position);
+        this.lookYaw = slide.ladderDirYaw;
+
+        const stepNum = Math.floor(t * 6);
+        if (stepNum > this.slideClimbStep) {
+          this.slideClimbStep = stepNum;
+          callbacks?.onClimbStep?.(stepNum);
+        }
+
+        waddleZ = Math.sin(t * Math.PI * 10) * 0.16;
+        napTiltX = 0.12;
+        stretchY = 1 + Math.abs(Math.sin(t * Math.PI * 6)) * 0.1;
+        squashXZ = 1 - Math.abs(Math.sin(t * Math.PI * 6)) * 0.05;
+
+        if (this.slideProgress >= 1) {
+          this.slidePhase = 'pause';
+          this.slideProgress = 0;
+          this.lookYaw = slide.slideYaw;
+          this.moodText = 'Ready... set... WHEEE!';
+          this.particles.spawnEmote(this.getHeadPosition(), 'music');
+        }
+      } else if (this.slidePhase === 'pause') {
+        overrideWorldY = true;
+        this.slideProgress += delta / 0.34;
+        slide.sampleChute(0, this.root.position);
+        this.lookYaw = slide.slideYaw;
+        const wiggle = Math.sin(this.slideProgress * Math.PI * 4);
+        waddleZ = wiggle * 0.14;
+        stretchY = 0.94 + Math.abs(wiggle) * 0.12;
+        squashXZ = 1.06 - Math.abs(wiggle) * 0.06;
+
+        if (this.slideProgress >= 1) {
+          this.slidePhase = 'slide';
+          this.slideProgress = 0;
+          this.slideSparkleTimer = 0;
+          slide.boostSpin();
+          callbacks?.onSlideWhoosh?.();
+          this.moodText = slide.isWaterSlide ? 'SPLASH SLIDE!! Wheee!!' : 'WHEEEEE!!';
+        }
+      } else if (this.slidePhase === 'slide') {
+        overrideWorldY = true;
+        this.slideProgress += delta / 0.88;
+        const rawT = Math.min(1, this.slideProgress);
+        // Smooth accelerating gravity curve down the wavy chute!
+        const easedT = Math.pow(rawT, 1.38);
+        slide.sampleChute(easedT, this.root.position);
+        this.lookYaw = slide.slideYaw;
+
+        napTiltX = -0.34; // joyful lean-back sliding pose!
+        waddleZ = Math.sin(rawT * Math.PI * 6) * 0.14;
+        stretchY = 0.95;
+        squashXZ = 1.06;
+
+        this.slideSparkleTimer -= delta;
+        if (this.slideSparkleTimer <= 0) {
+          this.slideSparkleTimer = 0.14;
+          if (slide.isWaterSlide) {
+            this.particles.spawnSplash(this.root.position, 2);
+          } else {
+            this.particles.spawnSparkles(this.root.position, 2);
+          }
+        }
+
+        if (this.slideProgress >= 1) {
+          this.slidePhase = 'launch';
+          this.slideProgress = 0;
+          this.slideLaunchStart.copy(this.root.position);
+        }
+      } else {
+        // Joyful airborne launch off the bottom lip of the slide!
+        overrideWorldY = true;
+        this.slideProgress += delta / 0.56;
+        const t = Math.min(1, this.slideProgress);
+        const targetLand =
+          slide.isWaterSlide && !this.entry.canSwim ? slide.shoreReturnPos : slide.landingPos;
+        this.root.position.lerpVectors(this.slideLaunchStart, targetLand, t);
+        const arcH = slide.isWaterSlide ? 1.15 : 0.95;
+        this.root.position.y += Math.sin(t * Math.PI) * arcH;
+        spinY = t * Math.PI * 2;
+        stretchY = 1 + (Math.sin(t * Math.PI) - 0.25) * 0.24;
+        squashXZ = 1 - (Math.sin(t * Math.PI) - 0.25) * 0.14;
+
+        if (this.slideProgress >= 1) {
+          const wasWater = slide.isWaterSlide;
+          this.releaseSlide();
+          this.slideCooldown = 6.0;
+
+          if (wasWater && this.entry.canSwim) {
+            const splashPt = new THREE.Vector3(
+              this.root.position.x,
+              this.park.waterLevel + 0.05,
+              this.root.position.z,
+            );
+            this.particles.spawnSplash(splashPt, 14);
+            this.particles.spawnWaterRipple(splashPt.x, splashPt.y, splashPt.z);
+            this.particles.spawnHearts(this.getHeadPosition(), 5);
+            callbacks?.onSplash?.();
+            this.wasInWater = true;
+
+            if (this.returnToControlled) {
+              this.returnToControlled = false;
+              this.state = 'controlled';
+              this.moodText = 'Big splash! Swimming in the pond!';
+            } else {
+              this.enterSwim();
+              this.moodText = 'BIG SPLASH!! That water slide ruled!';
+            }
+          } else {
+            this.particles.spawnHopDust(this.root.position);
+            this.particles.spawnHearts(this.getHeadPosition(), 5);
+            this.particles.spawnSparkles(this.getHeadPosition(), 5);
+            callbacks?.onBoing?.();
+
+            if (this.returnToControlled) {
+              this.returnToControlled = false;
+              this.state = 'controlled';
+              this.moodText = 'Wheee! Ready to hop again!';
+            } else {
+              this.state = 'happy';
+              this.happyJumpTime = 0;
+              this.happyDuration = 0.85;
+              this.moodText = 'Wheee!! Again! Again!';
+            }
+          }
+        }
+      }
+    } else if (this.state === 'signature') {
       this.sigElapsed += delta;
       const t = this.sigElapsed;
 
       if (this.entry.id === 'munchy') {
-        const chew = Math.sin(t * 19.0);
-        stretchY = 0.96 + chew * 0.09;
-        squashXZ = 1.04 - chew * 0.06;
-        napTiltX = 0.1 + Math.abs(chew) * 0.07;
-        hopOffsetY = Math.abs(Math.sin(t * 6.5)) * 0.1;
+        // 4-Berry Feast: Open mouth REALLY BIG -> Toss & Gulp -> Happy Plump Chew!
+        const feastSpecs = [
+          { color: 0x4ea6ff, scale: 1.0, label: 'Giant Oran Berry!' },
+          { color: 0xff85b5, scale: 1.06, label: 'Giant Pecha Berry!' },
+          { color: 0xffd24c, scale: 1.12, label: 'Giant Sitrus Berry!' },
+          { color: 0xff6e5a, scale: 1.24, label: 'MEGA Feast Berry!!' },
+        ];
+        const cycleLen = 1.15;
+        const berryIdx = Math.min(feastSpecs.length - 1, Math.floor(t / cycleLen));
+        const localT = t - berryIdx * cycleLen;
+        const spec = feastSpecs[berryIdx];
+        const rigLerp = 1 - Math.exp(-delta * 14);
 
-        const biteTimes = [0.68, 1.38, 2.08];
-        if (this.sigStep < biteTimes.length && t >= biteTimes[this.sigStep]) {
-          this.sigStep += 1;
-          const finished = this.sigStep >= biteTimes.length;
-          callbacks?.onNibble?.(finished);
-          this.particles.spawnSparkles(this.getHeadPosition(), finished ? 7 : 4);
-          if (finished) {
-            this.clearGiantSnack();
-            this.particles.spawnHearts(this.getHeadPosition(), 6);
-            callbacks?.onBerryMunched?.(this.entry.id);
-          } else if (this.giantSnackMesh) {
-            const remaining = Math.max(0.35, 1 - this.sigStep * 0.3);
-            this.giantSnackMesh.scale.setScalar(remaining);
+        // Spawn next giant berry at the start of each cycle
+        if (berryIdx !== this.feastBerryIndex && berryIdx < feastSpecs.length && t < feastSpecs.length * cycleLen) {
+          this.feastBerryIndex = berryIdx;
+          if (this.giantSnackMesh) {
+            this.giantSnackMesh.parent?.remove(this.giantSnackMesh);
+            this.giantSnackMesh = null;
           }
+          if (this.activeSigEffects) {
+            const snack = this.activeSigEffects.createGiantSnack(spec.color, spec.scale);
+            snack.position.set(0, 1.18, 0.72);
+            this.modelHolder.add(snack);
+            this.giantSnackMesh = snack;
+          }
+          this.moodText = `AAAAH!! Eating ${spec.label}`;
         }
-        if (this.giantSnackMesh) {
-          this.giantSnackMesh.position.y = 0.54 + Math.abs(chew) * 0.05;
-          this.giantSnackMesh.rotation.y = t * 2.2;
+
+        // Accumulate cute plump belly growth as Munchy swallows more berries!
+        const eatenCount = this.sigStep;
+        const plumpXZ = 1 + eatenCount * 0.045;
+
+        if (localT < 0.44) {
+          // Phase 1: OPEN MOUTH REALLY BIG & lean head back in giant inhale!
+          const openT = THREE.MathUtils.clamp(localT / 0.28, 0, 1);
+          const easeOpen = 1 - Math.pow(1 - openT, 3);
+          const mouthStretch = 1.0 + berryIdx * 0.08;
+          if (this.bigMouthMesh) {
+            this.bigMouthMesh.scale.set(
+              Math.max(0.01, easeOpen * 1.15 * mouthStretch),
+              Math.max(0.01, easeOpen * 1.38 * mouthStretch),
+              Math.max(0.01, easeOpen * 1.1),
+            );
+          }
+          if (this.animRig?.headPivot) {
+            this.animRig.headPivot.rotation.x = THREE.MathUtils.lerp(
+              this.animRig.headPivot.rotation.x,
+              -0.36 * easeOpen,
+              rigLerp,
+            );
+          }
+          if (this.animRig?.leftArmPivot) {
+            this.animRig.leftArmPivot.rotation.z = THREE.MathUtils.lerp(
+              this.animRig.leftArmPivot.rotation.z,
+              0.82 * easeOpen,
+              rigLerp,
+            );
+          }
+          if (this.animRig?.rightArmPivot) {
+            this.animRig.rightArmPivot.rotation.z = THREE.MathUtils.lerp(
+              this.animRig.rightArmPivot.rotation.z,
+              -0.82 * easeOpen,
+              rigLerp,
+            );
+          }
+          stretchY = 1.08 + easeOpen * 0.08;
+          squashXZ = plumpXZ * (0.96 - easeOpen * 0.03);
+          napTiltX = -0.08 * easeOpen;
+
+          if (this.giantSnackMesh) {
+            const popS = Math.min(1, localT / 0.16) * spec.scale;
+            this.giantSnackMesh.scale.setScalar(Math.max(0.01, popS));
+            this.giantSnackMesh.position.set(
+              0,
+              1.18 + Math.sin(localT * 12) * 0.06,
+              0.74,
+            );
+            this.giantSnackMesh.rotation.y = t * 3.4;
+          }
+        } else if (localT < 0.68) {
+          // Phase 2: Giant berry zooms straight into Munchy's huge open mouth & GULP!
+          const flyT = (localT - 0.44) / 0.24;
+          const easeIn = flyT * flyT;
+
+          if (this.giantSnackMesh) {
+            this.giantSnackMesh.position.set(
+              0,
+              THREE.MathUtils.lerp(1.18, 0.78, easeIn) + Math.sin(flyT * Math.PI) * 0.18,
+              THREE.MathUtils.lerp(0.74, 0.30, easeIn),
+            );
+            const shrink = Math.max(0.05, (1 - easeIn * 0.75) * spec.scale);
+            this.giantSnackMesh.scale.setScalar(shrink);
+            this.giantSnackMesh.rotation.y = t * 6.0;
+          }
+
+          // Snap mouth shut right as berry enters!
+          if (this.bigMouthMesh) {
+            const closeFactor = flyT > 0.72 ? Math.max(0.01, 1 - (flyT - 0.72) / 0.28) : 1.0;
+            this.bigMouthMesh.scale.set(
+              1.2 * closeFactor,
+              1.42 * closeFactor,
+              1.1 * closeFactor,
+            );
+          }
+
+          if (this.animRig?.headPivot) {
+            this.animRig.headPivot.rotation.x = THREE.MathUtils.lerp(
+              this.animRig.headPivot.rotation.x,
+              flyT > 0.7 ? 0.18 : -0.32,
+              rigLerp,
+            );
+          }
+
+          if (this.sigStep <= berryIdx && flyT >= 0.76) {
+            this.sigStep = berryIdx + 1;
+            if (this.giantSnackMesh) {
+              this.giantSnackMesh.parent?.remove(this.giantSnackMesh);
+              this.giantSnackMesh = null;
+            }
+            const isFinal = this.sigStep >= feastSpecs.length;
+            callbacks?.onGulp?.();
+            callbacks?.onBerryMunched?.(this.entry.id);
+            this.particles.spawnSparkles(this.getHeadPosition(), isFinal ? 8 : 5);
+            this.particles.spawnHearts(this.getHeadPosition(), isFinal ? 7 : 3);
+            if (isFinal) {
+              this.moodText = 'GULP!! Best berry feast EVER!!';
+            }
+          }
+        } else {
+          // Phase 3: Happy chubby chew & bounce before opening wide for the next berry!
+          if (this.bigMouthMesh) {
+            this.bigMouthMesh.scale.setScalar(0.001);
+          }
+          if (this.animRig?.headPivot) {
+            this.animRig.headPivot.rotation.x = THREE.MathUtils.lerp(
+              this.animRig.headPivot.rotation.x,
+              0.12 + Math.sin(t * 24) * 0.08,
+              rigLerp,
+            );
+          }
+          if (this.animRig?.leftArmPivot) {
+            this.animRig.leftArmPivot.rotation.z = THREE.MathUtils.lerp(
+              this.animRig.leftArmPivot.rotation.z,
+              0.25,
+              rigLerp,
+            );
+          }
+          if (this.animRig?.rightArmPivot) {
+            this.animRig.rightArmPivot.rotation.z = THREE.MathUtils.lerp(
+              this.animRig.rightArmPivot.rotation.z,
+              -0.25,
+              rigLerp,
+            );
+          }
+          const chew = Math.sin(t * 26.0);
+          stretchY = 0.94 + chew * 0.09;
+          squashXZ = plumpXZ * (1.06 - chew * 0.05);
+          hopOffsetY = Math.abs(Math.sin(localT * 10.0)) * 0.18;
+          waddleZ = Math.sin(t * 14.0) * 0.1;
         }
       } else if (this.entry.id === 'kaoya') {
         // Lift BOTH flipper arms up to the sides of the head & tilt head super confused!
@@ -950,13 +1457,8 @@ export class PlushAgent {
         const dz = this.targetPos.y - this.root.position.z;
         const dist = Math.hypot(dx, dz);
         if (!this.campfireArrived && dist > 0.45) {
-          const dirX = dx / dist;
-          const dirZ = dz / dist;
-          this.lookYaw = Math.atan2(dirX, dirZ);
           const speed = this.entry.personality.hopSpeed * 1.12;
-          this.root.position.x += dirX * speed * delta;
-          this.root.position.z += dirZ * speed * delta;
-          this.resolveCollisions(allAgents);
+          this.moveTowardTarget(this.targetPos.x, this.targetPos.y, speed, delta, allAgents);
 
           this.hopPhase += delta * 7.6;
           const hopSin = Math.abs(Math.sin(this.hopPhase));
@@ -1087,11 +1589,8 @@ export class PlushAgent {
         const dist = Math.hypot(dx, dz);
 
         if (dist > 0.55) {
-          this.lookYaw = Math.atan2(dx, dz);
           const speed = this.entry.personality.hopSpeed * 1.2;
-          this.root.position.x += (dx / dist) * speed * delta;
-          this.root.position.z += (dz / dist) * speed * delta;
-          this.resolveCollisions(allAgents);
+          this.moveTowardTarget(spotX, spotZ, speed, delta, allAgents);
 
           this.hopPhase += delta * 8.0;
           const hopSin = Math.abs(Math.sin(this.hopPhase));
@@ -1117,14 +1616,8 @@ export class PlushAgent {
       const dist = Math.hypot(dx, dz);
 
       if (!this.gatherArrived && dist > 0.36 && this.stateTimer > 4.2) {
-        const dirX = dx / dist;
-        const dirZ = dz / dist;
-        this.lookYaw = Math.atan2(dirX, dirZ);
-
         const gatherSpeed = this.entry.personality.hopSpeed * 1.48;
-        this.root.position.x += dirX * gatherSpeed * delta;
-        this.root.position.z += dirZ * gatherSpeed * delta;
-        this.resolveCollisions(allAgents);
+        this.moveTowardTarget(this.targetPos.x, this.targetPos.y, gatherSpeed, delta, allAgents);
 
         this.hopPhase += delta * (8.6 + gatherSpeed * 0.8);
         const hopCycle = Math.floor(this.hopPhase / Math.PI);
@@ -1181,12 +1674,8 @@ export class PlushAgent {
             this.enterMunch(toy);
           }
         } else {
-          const dirX = dx / dist;
-          const dirZ = dz / dist;
           const chaseSpeed = this.entry.personality.hopSpeed * 1.38;
-          this.root.position.x += dirX * chaseSpeed * delta;
-          this.root.position.z += dirZ * chaseSpeed * delta;
-          this.resolveCollisions(allAgents);
+          this.moveTowardTarget(toy.position.x, toy.position.z, chaseSpeed, delta, allAgents);
 
           this.hopPhase += delta * (8.4 + chaseSpeed * 0.9);
           const hopCycle = Math.floor(this.hopPhase / Math.PI);
@@ -1336,7 +1825,8 @@ export class PlushAgent {
             other.state === 'gather' ||
             other.state === 'signature' ||
             other.state === 'super_bounce' ||
-            other.state === 'campfire'
+            other.state === 'campfire' ||
+            other.state === 'ride_slide'
           ) {
             continue;
           }
@@ -1370,14 +1860,8 @@ export class PlushAgent {
             this.enterIdle(undefined, weather);
           }
         } else {
-          const dirX = dx / dist;
-          const dirZ = dz / dist;
-          this.lookYaw = Math.atan2(dirX, dirZ);
-
           const speed = this.entry.personality.hopSpeed * (inWater ? 0.78 : 1.0);
-          this.root.position.x += dirX * speed * delta;
-          this.root.position.z += dirZ * speed * delta;
-          this.resolveCollisions(allAgents);
+          this.moveTowardTarget(this.targetPos.x, this.targetPos.y, speed, delta, allAgents);
 
           if (inWater) {
             hopOffsetY = Math.sin(elapsed * 4.0 + this.phaseOffset) * 0.045;
@@ -1405,7 +1889,16 @@ export class PlushAgent {
       stretchY = 1 + breathe * 0.036;
       squashXZ = 1 - breathe * 0.018;
       if (this.stateTimer <= 0) {
-        if (
+        const freeSlides =
+          slides && this.slideCooldown <= 0
+            ? slides.filter(
+                (s) => !s.occupiedBy && (!s.isWaterSlide || this.entry.canSwim),
+              )
+            : [];
+        if (freeSlides.length > 0 && Math.random() < 0.24) {
+          const pick = freeSlides[Math.floor(Math.random() * freeSlides.length)];
+          this.sendToSlide(pick);
+        } else if (
           toySystem.cushion.active &&
           this.cushionCooldown <= 0 &&
           Math.hypot(
@@ -1446,13 +1939,20 @@ export class PlushAgent {
     const turnAlpha = 1 - Math.exp(-delta * 7.5);
     this.root.rotation.y += shortestAngleDiff(this.root.rotation.y, this.lookYaw) * turnAlpha;
 
-    // Smooth vertical transition when wading into/out of the pond
-    const desiredY = this.getGroundY() + hopOffsetY;
-    const ySmooth = 1 - Math.exp(-delta * 14);
-    this.root.position.y = THREE.MathUtils.lerp(this.root.position.y, desiredY, ySmooth);
+    // Smooth vertical transition when wading into/out of the pond (skip while riding slide curve)
+    if (!overrideWorldY) {
+      const desiredY = this.getGroundY() + hopOffsetY;
+      const ySmooth = 1 - Math.exp(-delta * 14);
+      this.root.position.y = THREE.MathUtils.lerp(this.root.position.y, desiredY, ySmooth);
+    }
 
     // Soft tactile squish & nuzzle when the user rubs the cursor over the plush's head
-    if (this.headPetTimer > 0 && this.state !== 'signature' && this.state !== 'super_bounce') {
+    if (
+      this.headPetTimer > 0 &&
+      this.state !== 'signature' &&
+      this.state !== 'super_bounce' &&
+      this.state !== 'ride_slide'
+    ) {
       const petStrength = Math.min(1, this.headPetTimer / 0.25);
       const purr = Math.sin(elapsed * 18.0) * 0.025 * petStrength;
       stretchY *= 1 - 0.08 * petStrength + purr;
@@ -1470,7 +1970,7 @@ export class PlushAgent {
     this.modelHolder.rotation.z = THREE.MathUtils.lerp(this.modelHolder.rotation.z, waddleZ, lerpPose);
     this.modelHolder.rotation.x = THREE.MathUtils.lerp(this.modelHolder.rotation.x, napTiltX, lerpPose);
     this.modelHolder.rotation.y =
-      this.state === 'super_bounce'
+      this.state === 'super_bounce' || (this.state === 'ride_slide' && this.slidePhase === 'launch')
         ? spinY
         : THREE.MathUtils.lerp(this.modelHolder.rotation.y, 0, lerpPose);
 

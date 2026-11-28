@@ -22,6 +22,9 @@ export interface CozySoundRig {
   playBoing: () => void;
   playTailShoot: () => void;
   playConfused: () => void;
+  playClimbStep: (step: number) => void;
+  playSlideWhoosh: () => void;
+  playGulp: () => void;
   setRainAmbience: (active: boolean) => void;
   setCampfireAmbience: (active: boolean) => void;
 }
@@ -349,6 +352,20 @@ export function createCozySound(): CozySoundRig {
       playTone(520, 660, 0.16, 0.06, 'sine', 0);
       playTone(660, 480, 0.18, 0.06, 'sine', 0.15);
       playTone(480, 640, 0.2, 0.055, 'sine', 0.31);
+    },
+    playClimbStep(step: number) {
+      const freq = 392 + Math.min(step, 6) * 52;
+      playTone(freq, freq * 1.06, 0.075, 0.055, 'triangle', 0);
+    },
+    playSlideWhoosh() {
+      // Playful downward slide whistle + cheerful landing chime!
+      playTone(900, 330, 0.64, 0.075, 'sine', 0);
+      playTone(587, 987, 0.15, 0.055, 'triangle', 0.56);
+    },
+    playGulp() {
+      // Comical wide-mouth CHOMP + happy GULP pop!
+      playTone(460, 210, 0.12, 0.085, 'triangle', 0);
+      playTone(230, 560, 0.11, 0.07, 'sine', 0.1);
     },
     setRainAmbience(active: boolean) {
       rainWanted = active;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { PlushAgent } from '../plush/plushAgent';
 import type { ParkWorld } from '../scene/parkWorld';
+import type { SlideId } from '../scene/slides';
 
 export type ParkToolMode =
   | 'interact'
@@ -16,6 +17,7 @@ export interface RaycasterCallbacks {
   onClickPlush: (agent: PlushAgent) => void;
   onStrokeHead: (agent: PlushAgent, rubDirX: number, fullReward: boolean) => void;
   onClickCampfire: () => void;
+  onClickSlide: (slideId: SlideId) => void;
   onClickEmpty: () => void;
   onUseToolAtGround: (tool: GroundToolMode, groundPoint: THREE.Vector3) => void;
 }
@@ -43,6 +45,7 @@ export function createPlushInteraction(
   agents: PlushAgent[],
   park: ParkWorld,
   campfireHitbox: THREE.Object3D,
+  slideHitboxes: THREE.Object3D[],
   callbacks: RaycasterCallbacks,
 ): PlushInteractionRig {
   const group = new THREE.Group();
@@ -50,7 +53,7 @@ export function createPlushInteraction(
   const pointer = new THREE.Vector2();
 
   let hoveredAgent: PlushAgent | null = null;
-  let hoveredCampfire = false;
+  let hoveredInteractiveProp = false;
   let selectedAgent: PlushAgent | null = null;
   let toolMode: ParkToolMode = 'interact';
   let indicatorsHidden = false;
@@ -99,20 +102,29 @@ export function createPlushInteraction(
   function pickInteractive(clientX: number, clientY: number): {
     agent: PlushAgent | null;
     campfire: boolean;
+    slideId: SlideId | null;
   } {
     updatePointer(clientX, clientY);
-    const targets: THREE.Object3D[] = [...agents.map((a) => a.root), campfireHitbox];
+    const targets: THREE.Object3D[] = [
+      ...agents.map((a) => a.root),
+      campfireHitbox,
+      ...slideHitboxes,
+    ];
     const hits = raycaster.intersectObjects(targets, true);
     for (const hit of hits) {
       if (hit.object.userData?.isCampfire) {
-        return { agent: null, campfire: true };
+        return { agent: null, campfire: true, slideId: null };
+      }
+      const sId = hit.object.userData?.slideId as SlideId | undefined;
+      if (sId) {
+        return { agent: null, campfire: false, slideId: sId };
       }
       const id = hit.object.userData?.plushId as string | undefined;
       if (id && agentById.has(id)) {
-        return { agent: agentById.get(id)!, campfire: false };
+        return { agent: agentById.get(id)!, campfire: false, slideId: null };
       }
     }
-    return { agent: null, campfire: false };
+    return { agent: null, campfire: false, slideId: null };
   }
 
   function pickWalkableGround(clientX: number, clientY: number): THREE.Vector3 | null {
@@ -187,7 +199,7 @@ export function createPlushInteraction(
     if (isPointerDown) return;
     if (indicatorsHidden) {
       hoveredAgent = null;
-      hoveredCampfire = false;
+      hoveredInteractiveProp = false;
       aimPoint = null;
       domElement.classList.remove('petting-cursor');
       domElement.style.cursor = 'grab';
@@ -196,7 +208,7 @@ export function createPlushInteraction(
 
     if (toolMode !== 'interact') {
       hoveredAgent = null;
-      hoveredCampfire = false;
+      hoveredInteractiveProp = false;
       aimPoint = pickWalkableGround(e.clientX, e.clientY);
       domElement.classList.remove('petting-cursor');
       domElement.style.cursor = aimPoint ? 'crosshair' : 'grab';
@@ -205,7 +217,7 @@ export function createPlushInteraction(
       const picked = pickInteractive(e.clientX, e.clientY);
       const headAgent = findAgentNearHead(e.clientX, e.clientY);
       hoveredAgent = picked.agent ?? headAgent;
-      hoveredCampfire = picked.campfire;
+      hoveredInteractiveProp = picked.campfire || picked.slideId !== null;
 
       const dx = hasLastMove ? e.clientX - lastMoveX : 0;
       const dy = hasLastMove ? e.clientY - lastMoveY : 0;
@@ -245,7 +257,7 @@ export function createPlushInteraction(
         strokeAccumPx = 0;
         rewardAccumPx = 0;
         domElement.classList.remove('petting-cursor');
-        domElement.style.cursor = hoveredAgent || hoveredCampfire ? 'pointer' : 'grab';
+        domElement.style.cursor = hoveredAgent || hoveredInteractiveProp ? 'pointer' : 'grab';
       }
     }
   });
@@ -268,6 +280,8 @@ export function createPlushInteraction(
     const picked = pickInteractive(e.clientX, e.clientY);
     if (picked.campfire) {
       callbacks.onClickCampfire();
+    } else if (picked.slideId) {
+      callbacks.onClickSlide(picked.slideId);
     } else if (picked.agent) {
       callbacks.onClickPlush(picked.agent);
     } else {

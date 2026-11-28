@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ParkWorld } from '../scene/parkWorld';
+import type { SlideDef } from '../scene/slides';
 import type { WeatherKind } from '../scene/weather';
 import type { ParticleSystem } from '../interaction/particles';
 import type { ToySystem } from '../interaction/toys';
@@ -29,6 +30,7 @@ export interface PlushCollectionRig {
     playerInput?: PlayerMoveInput,
     callbacks?: PlushActivityCallbacks,
     campfire?: CampfireInfo,
+    slides?: SlideDef[],
   ) => void;
 }
 
@@ -161,10 +163,10 @@ export function createPlushCollection(
     getAgentById(id: string) {
       return agents.find((a) => a.entry.id === id);
     },
-    update(delta, elapsed, toySystem, weather, controlledId, playerInput, callbacks, campfire) {
+    update(delta, elapsed, toySystem, weather, controlledId, playerInput, callbacks, campfire, slides) {
       for (const agent of agents) {
         const input = agent.entry.id === controlledId ? playerInput : undefined;
-        agent.update(delta, elapsed, agents, toySystem, weather, input, callbacks, campfire);
+        agent.update(delta, elapsed, agents, toySystem, weather, input, callbacks, campfire, slides);
       }
     },
   };

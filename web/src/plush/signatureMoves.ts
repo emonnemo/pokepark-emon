@@ -20,8 +20,8 @@ export interface SignatureMoveMeta {
 
 export const SIGNATURE_MOVES: Record<string, SignatureMoveMeta> = {
   munchy: {
-    buttonLabel: '🍓 Big Snack',
-    moodText: 'Munching a giant snack!',
+    buttonLabel: '🍓 Big Feast',
+    moodText: 'Opening WIDE for a giant berry feast!',
   },
   kaoya: {
     buttonLabel: '❓ Confused',
@@ -55,7 +55,48 @@ export function buildPlushAnimRig(plushId: string, gltfScene: THREE.Group): Plus
   const rig: PlushAnimRig = { plushId };
   gltfScene.updateMatrixWorld(true);
 
-  if (plushId === 'kaoya') {
+  if (plushId === 'munchy') {
+    const headParts: THREE.Object3D[] = [];
+    const leftArmParts: THREE.Object3D[] = [];
+    const rightArmParts: THREE.Object3D[] = [];
+
+    gltfScene.traverse((child) => {
+      if (child === gltfScene) return;
+      const n = child.name;
+      if (/^Munchy(Head|Ear|Eye|Pupil|Fang)/.test(n)) {
+        headParts.push(child);
+      } else if (/^Munchy(Arm|Finger)_Left/.test(n)) {
+        leftArmParts.push(child);
+      } else if (/^Munchy(Arm|Finger)_Right/.test(n)) {
+        rightArmParts.push(child);
+      }
+    });
+
+    const createPivot = (name: string, pos: THREE.Vector3, parts: THREE.Object3D[]) => {
+      if (parts.length === 0) return undefined;
+      const pivot = new THREE.Group();
+      pivot.name = name;
+      pivot.position.copy(pos);
+      gltfScene.add(pivot);
+      pivot.updateMatrixWorld(true);
+      for (const p of parts) {
+        pivot.attach(p);
+      }
+      return pivot;
+    };
+
+    rig.headPivot = createPivot('MunchyHeadPivot', new THREE.Vector3(0, 0.72, 0.0), headParts);
+    rig.leftArmPivot = createPivot(
+      'MunchyLeftArmPivot',
+      new THREE.Vector3(0.24, 0.56, 0.01),
+      leftArmParts,
+    );
+    rig.rightArmPivot = createPivot(
+      'MunchyRightArmPivot',
+      new THREE.Vector3(-0.24, 0.56, 0.01),
+      rightArmParts,
+    );
+  } else if (plushId === 'kaoya') {
     const headParts: THREE.Object3D[] = [];
     const leftArmParts: THREE.Object3D[] = [];
     const rightArmParts: THREE.Object3D[] = [];
@@ -121,9 +162,9 @@ export function buildPlushAnimRig(plushId: string, gltfScene: THREE.Group): Plus
   return rig;
 }
 
-function createGiantSnackBerry(): THREE.Group {
+function createGiantSnackBerry(color = 0x4ea6ff, scale = 1.0): THREE.Group {
   const g = new THREE.Group();
-  const berryMat = new THREE.MeshStandardMaterial({ color: 0x4ea6ff, roughness: 0.42 });
+  const berryMat = new THREE.MeshStandardMaterial({ color, roughness: 0.36 });
   const leafMat = new THREE.MeshStandardMaterial({ color: 0x5cc458, roughness: 0.72 });
 
   const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), berryMat);
@@ -137,6 +178,47 @@ function createGiantSnackBerry(): THREE.Group {
     leaf.rotation.z = -side * 0.35;
     g.add(leaf);
   }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+/**
+ * Cute cartoon-plush wide-open mouth mounted on Munchy's face when inhaling giant berries!
+ */
+function createBigOpenMouth(): THREE.Group {
+  const g = new THREE.Group();
+
+  // Outer cream plush rim so the wide-open mouth blends seamlessly with Munchy's lower face
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0xe6d9bf, roughness: 0.9 });
+  const rim = new THREE.Mesh(new THREE.SphereGeometry(0.225, 20, 14), rimMat);
+  rim.scale.set(1.12, 1.04, 0.35);
+  rim.position.set(0, 0, -0.02);
+  g.add(rim);
+
+  // Deep dark-berry open mouth interior
+  const cavityMat = new THREE.MeshStandardMaterial({ color: 0x591424, roughness: 0.75 });
+  const cavity = new THREE.Mesh(new THREE.SphereGeometry(0.195, 20, 14), cavityMat);
+  cavity.scale.set(1.06, 0.96, 0.36);
+  cavity.position.set(0, 0, 0.01);
+  g.add(cavity);
+
+  // Cute plump pink tongue inside the lower half of the open mouth
+  const tongueMat = new THREE.MeshStandardMaterial({ color: 0xf47b93, roughness: 0.6 });
+  const tongue = new THREE.Mesh(new THREE.SphereGeometry(0.125, 16, 12), tongueMat);
+  tongue.scale.set(1.15, 0.65, 0.42);
+  tongue.position.set(0, -0.075, 0.045);
+  g.add(tongue);
+
+  // Two cute little white triangular bottom fangs peeking up at the corners!
+  const fangMat = new THREE.MeshStandardMaterial({ color: 0xfffcf5, roughness: 0.55 });
+  const fangGeo = new THREE.ConeGeometry(0.036, 0.078, 4);
+  for (const side of [-1, 1]) {
+    const fang = new THREE.Mesh(fangGeo, fangMat);
+    fang.position.set(side * 0.11, -0.105, 0.055);
+    fang.rotation.z = -side * 0.18;
+    g.add(fang);
+  }
+
   return g;
 }
 
@@ -149,7 +231,8 @@ export interface SignatureEffectsSystem {
     backwardDir: THREE.Vector3,
   ) => void;
   spawnConfusionRing: (worldPos: THREE.Vector3) => void;
-  createGiantSnack: () => THREE.Group;
+  createGiantSnack: (color?: number, scale?: number) => THREE.Group;
+  createBigOpenMouth: () => THREE.Group;
   update: (delta: number) => void;
 }
 
@@ -202,6 +285,7 @@ export function createSignatureEffects(
       rings.push({ mesh, age: 0, maxAge: 1.05 });
     },
     createGiantSnack: createGiantSnackBerry,
+    createBigOpenMouth,
     update(delta) {
       // Flying Slowpoke tail projectiles!
       for (let i = flyingTails.length - 1; i >= 0; i--) {

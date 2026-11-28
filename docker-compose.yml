@@ -1,0 +1,9 @@
+services:
+  plush-park:
+    container_name: pokemon-plush-park
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8080}:80"
+    restart: unless-stopped

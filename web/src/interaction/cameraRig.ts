@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { PlushAgent } from '../plush/plushAgent';
 
-export type CameraPresetId = 'overview' | 'picnic' | 'pond' | 'grove';
+export type CameraPresetId = 'overview' | 'picnic' | 'pond' | 'slides' | 'grove';
 
 interface CameraPreset {
   position: THREE.Vector3;
@@ -21,6 +21,10 @@ const PRESETS: Record<CameraPresetId, CameraPreset> = {
   pond: {
     position: new THREE.Vector3(10.8, 5.6, 5.4),
     target: new THREE.Vector3(4.8, 0.1, -1.8),
+  },
+  slides: {
+    position: new THREE.Vector3(1.6, 5.8, 12.6),
+    target: new THREE.Vector3(5.6, 1.0, 2.8),
   },
   grove: {
     position: new THREE.Vector3(3.4, 6.2, 1.8),

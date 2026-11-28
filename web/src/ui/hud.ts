@@ -58,6 +58,7 @@ const PRESET_BUTTONS: Array<{ id: CameraPresetId; label: string }> = [
   { id: 'overview', label: 'Park Overview' },
   { id: 'picnic', label: 'Picnic Meadow' },
   { id: 'pond', label: 'Lilypad Pond' },
+  { id: 'slides', label: 'Slides' },
   { id: 'grove', label: 'Shady Grove' },
 ];
 
@@ -103,7 +104,7 @@ export function createHud(
             <li><strong>Head Pats &amp; Click</strong> — Move your cursor gently over a plush's head to pet it, or click for its card &amp; <strong>Signature Move (<code>G</code>)</strong></li>
             <li><strong>Hop (WASD)</strong> — Steer a plush with <code>WASD</code> / Arrows + <code>Space</code> (Kaoya &amp; Udon can swim!)</li>
             <li><strong>Toys (<code>1</code>–<code>5</code>)</strong> — Ball, Berry, Music Box, Bubbles, Bouncy Cushion</li>
-            <li><strong>Campfire (<code>F</code>) &amp; Decor (<code>D</code>)</strong> — Light the Shady Grove hearth or place saved meadow props</li>
+            <li><strong>Click Slides &amp; Campfire (<code>F</code>)</strong> — Send plushies down the Rainbow Slide or Pond Water Slide, or light the hearth</li>
             <li><strong>Berry Hunt (<code>H</code>) &amp; Call All (<code>C</code>)</strong> — Hunt 8 golden berries or gather for a photo</li>
             <li><strong>Time (<code>T</code>) &amp; Weather (<code>E</code>)</strong> — Day/Sunset/Night/Auto + Sakura/Rain/Snow</li>
             <li><strong>Photo Mode (<code>P</code>) &amp; Album (<code>B</code>)</strong> — Snap PNG postcards &amp; browse your scrapbook</li>

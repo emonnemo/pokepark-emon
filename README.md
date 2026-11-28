@@ -3,7 +3,7 @@
 A cozy browser-based 3D virtual park built with **Three.js + TypeScript + Vite**, featuring custom 3D models of your own Pokémon plushies generated via headless **Blender Python (`bpy`) scripts**.
 
 ## Features
-- **Miniature Cozy Park Diorama**: Rolling grass island, animated Lilypad Pond (with floating pool ring & swimming for aquatic plushies), Picnic Meadow with gingham blanket & berry basket, Shady Grove with interactive Campfire & berry trees, swaying grass/flowers, and Day/Sunset/Night/Auto real-time sky.
+- **Miniature Cozy Park Diorama**: Rolling grass island, animated Lilypad Pond (with floating pool ring, **Pond Splash Water Slide**, & swimming for aquatic plushies), sunny **Rainbow Playground Slide**, Picnic Meadow with gingham blanket & berry basket, Shady Grove with interactive Campfire & berry trees, swaying grass/flowers, and Day/Sunset/Night/Auto real-time sky.
 - **Custom Blender Plush Pipeline**: Automated headless Blender 3.6 scripts generate fabric-textured `.glb` plush models + 4-angle Cycles preview renders (**Munchy**, **Kaoya**, and **Udon**).
 - **Signature Plush Moves (`G`)**:
   - **Munchy** — *Big Snack* (pulls out a giant berry and chomps it in 3 happy bites).
@@ -29,6 +29,15 @@ Open `http://localhost:5173/`.
 npm run build --prefix web
 ```
 The self-contained static bundle is written to `web/dist/` (configured with `base: './'` so it deploys cleanly to Vercel, Netlify, or GitHub Pages).
+
+### Run with Docker (Ubuntu Server / Self-Hosted)
+```bash
+docker compose up -d --build
+```
+Then open `http://<your-server-ip>:8080`!
+- **Custom port**: `PORT=3000 docker compose up -d --build`
+- **Update after `git pull`**: `git pull && docker compose up -d --build`
+- **Stop**: `docker compose down`
 
 ## Adding a New Plushie
 
